@@ -3,6 +3,7 @@ import type { BandItem } from '../types';
 import { ROSE_PRICE_THB, downloadCanvasAsPng, getConfiguredPromptPayId, renderPromptPayQrToCanvas } from '../lib/promptpay';
 import {
   decodeSlipImageFile,
+  isRecipientMatchConfirmed,
   runOcrOnSlip,
   type DecodedSlipResult,
   type OcrSlipResult,
@@ -39,7 +40,7 @@ function Teeth({ color }: { color: string }) {
 
 export function VoteModal({ band, onClose, onVoteCompleted }: VoteModalProps) {
   const [rosesInput, setRosesInput] = useState('1');
-  const [qrLoading, setQrLoading] = useState(true);
+  const [renderedQrKey, setRenderedQrKey] = useState<string | null>(null);
   const [qrError, setQrError] = useState<string | null>(null);
   const [slipFile, setSlipFile] = useState<File | null>(null);
   const [slipPreviewUrl, setSlipPreviewUrl] = useState<string | null>(null);
@@ -47,7 +48,7 @@ export function VoteModal({ band, onClose, onVoteCompleted }: VoteModalProps) {
   const [runningOcr, setRunningOcr] = useState(false);
   const [decodedSlip, setDecodedSlip] = useState<DecodedSlipResult | null>(null);
   const [ocrResult, setOcrResult] = useState<OcrSlipResult | null>(null);
-  const [noQrError, setNoQrError] = useState<string | null>(null);
+  const [slipError, setSlipError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitNotice, setSubmitNotice] = useState<{ kind: 'verified' | 'flagged'; text: string } | null>(null);
@@ -58,19 +59,23 @@ export function VoteModal({ band, onClose, onVoteCompleted }: VoteModalProps) {
   const parsedRoses = Math.max(1, Math.floor(Number(rosesInput) || 1));
   const amountThb = parsedRoses * ROSE_PRICE_THB;
   const promptpayId = getConfiguredPromptPayId();
+  const qrKey = `${promptpayId}-${amountThb}`;
+  const qrLoading = renderedQrKey !== qrKey;
 
   useEffect(() => {
     let cancelled = false;
     async function gen() {
       if (!qrCanvasRef.current) return;
-      setQrLoading(true); setQrError(null);
-      try { await renderPromptPayQrToCanvas(qrCanvasRef.current, promptpayId, amountThb); }
+      setQrError(null);
+      try {
+        await renderPromptPayQrToCanvas(qrCanvasRef.current, promptpayId, amountThb);
+        if (!cancelled) setRenderedQrKey(qrKey);
+      }
       catch { if (!cancelled) setQrError('ไม่สามารถสร้าง QR PromptPay ได้'); }
-      finally { if (!cancelled) setQrLoading(false); }
     }
     void gen();
     return () => { cancelled = true; };
-  }, [promptpayId, amountThb]);
+  }, [promptpayId, amountThb, qrKey]);
 
   useEffect(() => () => { if (slipPreviewUrl) URL.revokeObjectURL(slipPreviewUrl); }, [slipPreviewUrl]);
 
@@ -83,7 +88,7 @@ export function VoteModal({ band, onClose, onVoteCompleted }: VoteModalProps) {
     setSlipPreviewUrl(URL.createObjectURL(file));
     setDecodedSlip(null);
     setOcrResult(null);
-    setNoQrError(null);
+    setSlipError(null);
     setSubmitError(null);
     setSubmitNotice(null);
     setDecodingSlip(true);
@@ -106,9 +111,15 @@ export function VoteModal({ band, onClose, onVoteCompleted }: VoteModalProps) {
 
     setDecodedSlip(decoded);
 
+    // A receive-money QR is not proof of an outgoing transfer. Reject it before OCR or submission.
+    if (decoded.isPromptPayPaymentQr) {
+      setSlipError('นี่คือคิวอาร์รับเงิน ไม่ใช่สลิปการจ่ายเงิน ระบบไม่รับสลิปนี้');
+      return;
+    }
+
     // Mandatory Mini-QR check: reject immediately on client if no QR code is found
-    if (!decoded.qrDecoded && !decoded.isPromptPayPaymentQr) {
-      setNoQrError('ไม่พบ QR Code บนสลิป กรุณาอัปโหลดรูปสลิปโอนเงินเต็มใบที่เห็น QR Code ชัดเจน');
+    if (!decoded.qrDecoded) {
+      setSlipError('ไม่พบ QR Code บนสลิป กรุณาอัปโหลดรูปสลิปโอนเงินเต็มใบที่เห็น QR Code ชัดเจน');
       return;
     }
 
@@ -117,6 +128,9 @@ export function VoteModal({ band, onClose, onVoteCompleted }: VoteModalProps) {
     try {
       const ocr = await runOcrOnSlip(file, amountThb);
       setOcrResult(ocr);
+      if (!isRecipientMatchConfirmed(ocr)) {
+        setSlipError('ชื่อบัญชีไม่ตรงกับบัญชีในระบบ หรือไม่สามารถอ่านชื่อได้ชัดเจน ระบบไม่รับสลิปนี้');
+      }
     } finally {
       setRunningOcr(false);
     }
@@ -127,8 +141,9 @@ export function VoteModal({ band, onClose, onVoteCompleted }: VoteModalProps) {
     !decodingSlip &&
     !runningOcr &&
     !submitting &&
-    !noQrError &&
-    Boolean(decodedSlip && (decodedSlip.qrDecoded || decodedSlip.isPromptPayPaymentQr));
+    !slipError &&
+    decodedSlip?.qrDecoded === true &&
+    isRecipientMatchConfirmed(ocrResult);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -276,9 +291,9 @@ export function VoteModal({ band, onClose, onVoteCompleted }: VoteModalProps) {
                       style={{ boxShadow: '2px 2px 0 var(--shadow)' }}>{amountThb} ฿</span>
                   </div>
 
-                  <div className="p-2 bg-white border-[3px] border-[var(--border)]"
-                    style={{ boxShadow: '3px 3px 0 var(--shadow)' }}>
-                    <canvas ref={qrCanvasRef} className={qrLoading ? 'opacity-40' : ''} />
+                  <div className="p-4 border-[3px] border-[var(--border)]"
+                    style={{ backgroundColor: '#FFFFFF', boxShadow: '3px 3px 0 var(--shadow)' }}>
+                    <canvas key={qrKey} ref={qrCanvasRef} className={qrLoading ? 'opacity-40' : ''} />
                     {qrError && <p className="text-xs text-red-600 mt-1 text-center">{qrError}</p>}
                   </div>
 
@@ -328,11 +343,11 @@ export function VoteModal({ band, onClose, onVoteCompleted }: VoteModalProps) {
                         <p className="font-semibold truncate">{slipFile?.name}</p>
                         {decodingSlip ? (
                           <p className="font-semibold" style={{ color: 'var(--ink-muted)' }}>🔍 กำลังอ่าน Mini-QR บนสลิป...</p>
-                        ) : noQrError ? (
-                          <p className="text-red-600 dark:text-red-300 font-bold">❌ {noQrError}</p>
+                        ) : slipError ? (
+                          <p className="text-red-600 dark:text-red-300 font-bold">❌ {slipError}</p>
                         ) : decodedSlip?.isPromptPayPaymentQr ? (
                           <p className="text-amber-700 dark:text-amber-300 font-bold">
-                            ⚠️ นี่คือ QR รับเงิน (PromptPay) ไม่ใช่สลิปโอนเงิน ทีมงานจะตรวจสอบให้
+                            ❌ นี่คือคิวอาร์รับเงิน ไม่ใช่สลิปการจ่ายเงิน ระบบไม่รับสลิปนี้
                           </p>
                         ) : decodedSlip?.qrDecoded ? (
                           <p className="text-emerald-700 dark:text-emerald-300 font-bold">✅ อ่าน Mini-QR สำเร็จ</p>
@@ -342,10 +357,10 @@ export function VoteModal({ band, onClose, onVoteCompleted }: VoteModalProps) {
                           <p className="font-semibold" style={{ color: 'var(--blue-deep)' }}>
                             🔎 กำลังอ่านชื่อบัญชีและยอดเงิน (OCR)...
                           </p>
-                        ) : ocrResult && !noQrError ? (
+                        ) : ocrResult && !slipError ? (
                           <p className="text-[11px] font-bold" style={{ color: ocrResult.ocrMatchPct >= 50 ? 'var(--blue-deep)' : 'var(--ink-muted)' }}>
                             {ocrResult.ocrFailed
-                              ? '⚠️ อ่านข้อความสลิปไม่ชัด — ส่งให้ทีมงานตรวจสอบได้'
+                              ? '❌ อ่านชื่อบัญชีไม่ชัดเจน ระบบไม่รับสลิปนี้'
                               : `บัญชีตรง ${ocrResult.ocrMatchPct}%${ocrResult.ocrDetectedAmount !== null ? ` • ยอด ${ocrResult.ocrDetectedAmount.toLocaleString('th-TH')} ฿` : ' • ไม่พบยอดเงินใน OCR'}`}
                           </p>
                         ) : null}

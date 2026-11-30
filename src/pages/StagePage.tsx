@@ -61,7 +61,7 @@ export function StagePage() {
 
   useEffect(() => {
     if (!unlocked || !qrRef.current) return;
-    void renderUrlQrToCanvas(qrRef.current, `${window.location.origin}/`, 220);
+    void renderUrlQrToCanvas(qrRef.current, `${window.location.origin}/`, 180);
   }, [unlocked, isGreen]);
 
   if (!unlocked) {
@@ -103,19 +103,18 @@ export function StagePage() {
 
   const bands = data?.bands ?? [];
   const totalR = bands.reduce((s, b) => s + b.total_roses, 0);
-  const maxRoses = Math.max(1, ...bands.map((b) => b.total_roses));
   const status = data?.event.status ?? 'waiting';
   const statusCfg = {
-    open:    { text: '🟢 กำลังเปิดโหวต',   bg: '#86EFAC', color: '#1E1630' },
+    open:    { text: '🌸 กำลังเปิดโหวต',   bg: '#FF4D8D', color: '#1E1630' },
     closed:  { text: '🏁 ปิดรับโหวตแล้ว',  bg: '#FFA6BE', color: '#1E1630' },
     waiting: { text: '⏳ รอเปิดระบบโหวต',  bg: '#FFE08A', color: '#1E1630' },
   }[status];
 
   return (
-    <div style={{ ...bgStyle, minHeight: '100dvh', color: '#F8F7FC' }} className="p-3 sm:p-5 flex flex-col gap-3">
+    <div style={{ ...bgStyle, minHeight: '100dvh', color: '#F8F7FC' }} className="p-2 sm:p-3 lg:p-4 flex flex-col gap-3">
 
       {/* Compact Landscape Header */}
-      <header className="max-w-6xl w-full mx-auto px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3"
+      <header className="w-full px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3"
         style={{ background: '#1D1733', border: '2px solid #8EE2F8' }}>
         <div className="flex items-center gap-2.5 min-w-0">
           <div className="w-9 h-9 border-2 border-[#8EE2F8] bg-[#FFA6BE] flex items-center justify-center shrink-0">
@@ -144,55 +143,40 @@ export function StagePage() {
       </header>
 
       {/* Compact Landscape Scoreboard + QR */}
-      <div className="max-w-6xl w-full mx-auto flex-1 grid grid-cols-1 lg:grid-cols-[1fr_230px] gap-4 items-start">
+      <div className="w-full flex-1 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_clamp(220px,22vw,280px)] gap-3 items-start">
 
-        <section className="space-y-2">
+        <section aria-label="อันดับคะแนนวงดนตรี" className="space-y-3">
           {bands.map((band, idx) => {
             const isLeader = idx === 0 && band.total_roses > 0;
-            const pct = band.total_roses > 0 ? Math.max(4, Math.round((band.total_roses / maxRoses) * 100)) : 0;
 
             return (
               <div
                 key={band.id}
-                className="relative overflow-hidden flex items-center justify-between gap-3 px-3 py-2"
-                style={{
-                  background: '#1D1733',
-                  border: `2px solid ${isLeader ? '#FFE08A' : idx % 2 === 0 ? '#FFA6BE' : '#8EE2F8'}`,
-                }}
+                className="flex min-w-0 items-center gap-3"
               >
-                {/* Compact horizontal bar graph behind band name */}
                 <div
-                  aria-hidden="true"
-                  className="absolute inset-y-0 left-0 transition-all duration-500 ease-out"
-                  style={{
-                    width: `${pct}%`,
-                    background: isLeader
-                      ? 'rgba(255, 224, 138, 0.20)'
-                      : idx % 2 === 0
-                        ? 'rgba(255, 166, 190, 0.22)'
-                        : 'rgba(142, 226, 248, 0.20)',
-                  }}
-                />
-
-                {/* Left: Profile + Team Name */}
-                <div className="relative z-10 flex items-center gap-3 min-w-0 flex-1">
-                  <img
-                    src={band.image_url || '/bands/band-1.svg'}
-                    alt={band.name}
-                    className="w-11 h-11 object-cover shrink-0 bg-white border-2 border-[#8EE2F8]"
-                  />
-                  <div className="min-w-0 flex items-center gap-2">
-                    {isLeader && <PixelCrownIcon size={20} />}
-                    <h2 className="font-bold text-base sm:text-lg truncate text-white">{band.name}</h2>
-                  </div>
-                </div>
-
-                {/* Right: Rose Score */}
-                <div className="relative z-10 flex items-center gap-2 shrink-0 pl-2">
-                  <PixelRoseIcon size={22} />
-                  <span className="font-pixel text-lg sm:text-xl font-bold" style={{ color: '#FFA6BE' }}>
+                  className="flex shrink-0 items-center gap-1 border px-2 py-1"
+                  style={{ background: 'rgba(29, 23, 51, 0.82)', borderColor: 'rgba(255, 166, 190, 0.7)' }}
+                >
+                  <PixelRoseIcon size={17} />
+                  <span className="font-pixel text-sm sm:text-base font-bold" style={{ color: '#FFA6BE', textShadow: '1px 1px 0 #070412' }}>
                     <AnimatedCounter value={band.total_roses} />
                   </span>
+                </div>
+
+                <img
+                  src={band.image_url || '/bands/band-1.svg'}
+                  alt={band.name}
+                  className="h-12 w-12 sm:h-14 sm:w-14 xl:h-16 xl:w-16 2xl:h-20 2xl:w-20 object-cover shrink-0"
+                />
+                <div className="flex min-w-0 flex-1 items-center gap-2">
+                  {isLeader && <PixelCrownIcon size={20} />}
+                  <h2
+                    className="font-pixel truncate text-xs sm:text-sm xl:text-base font-bold leading-snug text-white"
+                    style={{ textShadow: '-1px -1px 0 #070412, 1px -1px 0 #070412, -1px 1px 0 #070412, 1px 1px 0 #070412, 2px 2px 0 #070412' }}
+                  >
+                    {band.name}
+                  </h2>
                 </div>
               </div>
             );
@@ -200,13 +184,13 @@ export function StagePage() {
         </section>
 
         {/* Compact QR Card */}
-        <aside className="p-3.5 flex flex-col items-center text-center gap-2.5"
+        <aside className="w-full lg:sticky lg:top-3 p-2.5 flex flex-col items-center text-center gap-2"
           style={{ background: '#1D1733', border: '2px solid #FFA6BE' }}>
           <div className="flex items-center gap-1.5 font-pixel text-[12px]" style={{ color: '#FFA6BE' }}>
             <PixelRoseIcon size={18} /> สแกนเพื่อโหวต!
           </div>
-          <div className="p-2 bg-white border-2 border-[#8EE2F8]">
-            <canvas ref={qrRef} />
+          <div className="max-w-full p-1.5 bg-white border-2 border-[#8EE2F8]">
+            <canvas ref={qrRef} className="block h-auto max-w-full" />
           </div>
           <p className="font-bold text-xs text-white">ส่งดอกกุหลาบให้วงโปรด</p>
           <span className="font-pixel text-[10px] px-2.5 py-1 border-2 border-[#8EE2F8] inline-block"

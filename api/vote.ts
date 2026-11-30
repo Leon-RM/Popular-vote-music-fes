@@ -113,11 +113,18 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const serverTransRef = parsed.isValidSlipQr && parsed.transRef ? parsed.transRef : '';
     const finalTransRef = serverTransRef || clientTransRef;
 
-    // 4. Unreadable QR (no server ref and no QR at all) → immediate flagged insert
+    // 4. Receive-money QR is not a transfer slip — reject without creating a vote or review entry
     const isPromptPayQr = parsed.isPromptPayPaymentQr;
+    if (isPromptPayQr) {
+      return res.status(400).json({
+        error: 'นี่คือคิวอาร์รับเงิน ไม่ใช่สลิปการจ่ายเงิน ระบบไม่รับสลิปนี้',
+      });
+    }
+
+    // 5. Unreadable QR (no server ref and no QR at all) → flagged for review
     if (!qrDecoded && !finalTransRef) {
       const fallbackRef = `FLAGGED-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
-      const payloadToStore = rawPayload || (isPromptPayQr ? 'PROMPTPAY_QR_UPLOADED' : 'UNREADABLE_QR:NONE');
+      const payloadToStore = rawPayload || 'UNREADABLE_QR:NONE';
 
       const { error: insertFlagErr } = await supabase.from('votes').insert({
         event_id: targetEventId,
@@ -129,7 +136,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         status: 'flagged',
         ocr_match_pct: ocrMatchPct,
         ocr_detected_amount: ocrDetectedAmount,
-        review_reason: isPromptPayQr ? 'promptpay_qr' : 'no_qr',
+        review_reason: 'no_qr',
       });
 
       if (insertFlagErr) {
@@ -147,7 +154,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       });
     }
 
-    // 5. Duplicate trans_ref check BEFORE insert (409 takes priority over 400)
+    // 6. Duplicate trans_ref check BEFORE insert (409 takes priority over 400)
     const { count, error: dupErr } = await supabase
       .from('votes')
       .select('id', { count: 'exact', head: true })
@@ -160,37 +167,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
     if ((count ?? 0) > 0) {
       return res.status(409).json({ error: 'สลิปนี้ถูกใช้งานไปแล้ว' });
-    }
-
-    // 6. PromptPay receive-money QR is never verified
-    if (isPromptPayQr) {
-      const fallbackRef = `FLAGGED-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
-      const { error: insertFlagErr } = await supabase.from('votes').insert({
-        event_id: targetEventId,
-        band_id: bandId,
-        roses,
-        amount_thb: expectedAmount,
-        trans_ref: fallbackRef,
-        raw_payload: (rawPayload || 'PROMPTPAY_QR_UPLOADED').slice(0, 1000),
-        status: 'flagged',
-        ocr_match_pct: ocrMatchPct,
-        ocr_detected_amount: ocrDetectedAmount,
-        review_reason: 'promptpay_qr',
-      });
-
-      if (insertFlagErr) {
-        console.error('Insert flagged vote error:', insertFlagErr);
-        return res.status(500).json({ error: 'ไม่สามารถบันทึกรายการตรวจสอบได้ กรุณาลองใหม่' });
-      }
-
-      return res.status(202).json({
-        status: 'flagged',
-        bandId,
-        bandName: band.name,
-        roses,
-        amountThb: expectedAmount,
-        message: 'สลิปนี้เป็น QR รับเงิน (PromptPay) ไม่ใช่สลิปโอนเงิน รายการของคุณถูกส่งให้ทีมงานตรวจสอบแล้ว',
-      });
     }
 
     // 7. Server-side decision (client ocrReason is never used here — diagnostic only)
@@ -207,9 +183,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     });
     const reviewReason = decision.reviewReason;
 
-    if (decision.outcome === 'rejected_no_match' || decision.outcome === 'rejected_amount') {
+    if (decision.outcome === 'rejected_no_match') {
       return res.status(400).json({
-        error: 'ชื่อบัญชีปลายทางหรือยอดเงินไม่ตรงกับบัญชีรับโหวต กรุณาตรวจสอบสลิปอีกครั้ง',
+        error: 'ชื่อบัญชีไม่ตรงกับบัญชีในระบบ หรือไม่สามารถอ่านชื่อได้ชัดเจน ระบบไม่รับสลิปนี้',
+      });
+    }
+
+    if (decision.outcome === 'rejected_amount') {
+      return res.status(400).json({
+        error: 'ยอดเงินไม่ตรงกับจำนวนดอกกุหลาบที่เลือก ระบบไม่รับสลิปนี้',
       });
     }
 

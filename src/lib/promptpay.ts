@@ -416,7 +416,19 @@ export async function renderUrlQrToCanvas(
 }
 
 export function downloadCanvasAsPng(canvas: HTMLCanvasElement, filename: string) {
-  const url = canvas.toDataURL('image/png');
+  const exportCanvas = document.createElement('canvas');
+  exportCanvas.width = 512;
+  exportCanvas.height = 512;
+  const context = exportCanvas.getContext('2d');
+  if (!context) {
+    throw new Error('Unable to create QR export canvas');
+  }
+  context.fillStyle = '#FFFFFF';
+  context.fillRect(0, 0, exportCanvas.width, exportCanvas.height);
+  context.imageSmoothingEnabled = false;
+  context.drawImage(canvas, 0, 0, exportCanvas.width, exportCanvas.height);
+
+  const url = exportCanvas.toDataURL('image/png');
   const link = document.createElement('a');
   link.href = url;
   link.download = filename;

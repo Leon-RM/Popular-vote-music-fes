@@ -37,13 +37,13 @@ export interface VoteDecisionResult {
  * Decides the vote outcome from server-side inputs.
  *
  * Decision rules (in priority order):
- * 1. ocrMatchPct === 0  →  rejected_no_match  ("no_match")
- * 2. Strong match (≥ 50):
+ * 1. OCR failed or recipient match < 50  →  rejected_no_match  ("no_match")
+ * 2. Strong recipient match (≥ 50):
  *    a. ocrDetectedAmount ≥ expectedAmount − 0.01  →  verified  ("ocr_verified")
  *    b. ocrDetectedAmount <  expectedAmount − 0.01  →  rejected_amount  ("amount_low")
  *    c. ocrDetectedAmount === null                  →  flagged  ("amount_null")
- * 3. Partial match (1–49)  →  flagged  ("partial_match")
  *
+ * A recipient name that cannot be confirmed is never sent for admin review.
  * Additionally: when both serverTransRef and clientTransRef are non-empty and
  * disagree, the reviewReason is overridden to "ref_mismatch" (outcome unchanged).
  */
@@ -53,33 +53,20 @@ export function decideVoteOutcome(input: VoteDecisionInput): VoteDecisionResult 
   let outcome: VoteOutcome;
   let reviewReason: string;
 
-  if (ocrFailed) {
-    // OCR crashed or returned unreadable text — flag for human review
-    outcome = 'flagged';
-    reviewReason = 'ocr_failed';
-  } else if (ocrMatchPct === 0) {
-    // Rule 1: zero match → always rejected
+  if (ocrFailed || ocrMatchPct < 50) {
+    // The recipient must be confirmed; partial, absent, and unreadable matches are rejected.
     outcome = 'rejected_no_match';
     reviewReason = 'no_match';
-  } else if (ocrMatchPct >= 50) {
-    // Rule 2: strong match — decision depends on the OCR-detected amount
-    if (ocrDetectedAmount === null) {
-      // 2c: amount unreadable
-      outcome = 'flagged';
-      reviewReason = 'amount_null';
-    } else if (ocrDetectedAmount >= expectedAmount - 0.01) {
-      // 2a: amount OK
-      outcome = 'verified';
-      reviewReason = 'ocr_verified';
-    } else {
-      // 2b: amount too low
-      outcome = 'rejected_amount';
-      reviewReason = 'amount_low';
-    }
-  } else {
-    // Rule 3: partial match (1–49)
+  } else if (ocrDetectedAmount === null) {
+    // The recipient matches, but the amount needs human review.
     outcome = 'flagged';
-    reviewReason = 'partial_match';
+    reviewReason = 'amount_null';
+  } else if (ocrDetectedAmount >= expectedAmount - 0.01) {
+    outcome = 'verified';
+    reviewReason = 'ocr_verified';
+  } else {
+    outcome = 'rejected_amount';
+    reviewReason = 'amount_low';
   }
 
   // Ref-mismatch override: applies when both refs are present and disagree.

@@ -12,6 +12,13 @@ export interface OcrSlipResult {
   ocrFailed: boolean;
 }
 
+/** A slip can be submitted only when OCR positively confirms the recipient. */
+export function isRecipientMatchConfirmed(
+  result: Pick<OcrSlipResult, 'ocrMatchPct' | 'ocrFailed'> | null,
+): boolean {
+  return result !== null && !result.ocrFailed && result.ocrMatchPct >= 50;
+}
+
 export interface DecodedSlipResult {
   qrDecoded: boolean;
   transRef: string;

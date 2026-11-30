@@ -10,7 +10,7 @@ import {
   hasDistinctiveKeyword,
   parseOcrAmount,
 } from '../src/lib/ocrMatcher.ts';
-import { parseThaiSlipQrString } from '../src/lib/slipParser.ts';
+import { isRecipientMatchConfirmed, parseThaiSlipQrString } from '../src/lib/slipParser.ts';
 import {
   applyAmountToTemplate,
   buildBillPaymentPayload,
@@ -186,7 +186,15 @@ test('ocrMatcher handles Thai/English keywords, tone-mark normalization, and tru
   assert.equal(parseOcrAmount(nonMatchingSlip), 45);
 });
 
-test('decideVoteOutcome enforces verified, flagged, rejected, and ocrFailed rules', () => {
+test('client submission gate requires a confirmed recipient match', () => {
+  assert.equal(isRecipientMatchConfirmed(null), false);
+  assert.equal(isRecipientMatchConfirmed({ ocrMatchPct: 49, ocrFailed: false }), false);
+  assert.equal(isRecipientMatchConfirmed({ ocrMatchPct: 0, ocrFailed: true }), false);
+  assert.equal(isRecipientMatchConfirmed({ ocrMatchPct: 50, ocrFailed: false }), true);
+  assert.equal(isRecipientMatchConfirmed({ ocrMatchPct: 100, ocrFailed: false }), true);
+});
+
+test('decideVoteOutcome enforces verified, flagged, rejected, and strict recipient rules', () => {
   // Verified
   assert.deepEqual(
     decideVoteOutcome({
@@ -223,7 +231,7 @@ test('decideVoteOutcome enforces verified, flagged, rejected, and ocrFailed rule
     { outcome: 'rejected_amount', reviewReason: 'amount_low' },
   );
 
-  // OCR failed -> flagged
+  // OCR failed: recipient is unconfirmed -> rejected without admin review
   assert.deepEqual(
     decideVoteOutcome({
       ocrMatchPct: 0,
@@ -233,10 +241,10 @@ test('decideVoteOutcome enforces verified, flagged, rejected, and ocrFailed rule
       clientTransRef: 'REF123',
       expectedAmount: 50,
     }),
-    { outcome: 'flagged', reviewReason: 'ocr_failed' },
+    { outcome: 'rejected_no_match', reviewReason: 'no_match' },
   );
 
-  // Partial match -> flagged
+  // Partial recipient match -> rejected without admin review
   assert.deepEqual(
     decideVoteOutcome({
       ocrMatchPct: 25,
@@ -245,6 +253,18 @@ test('decideVoteOutcome enforces verified, flagged, rejected, and ocrFailed rule
       clientTransRef: 'REF123',
       expectedAmount: 50,
     }),
-    { outcome: 'flagged', reviewReason: 'partial_match' },
+    { outcome: 'rejected_no_match', reviewReason: 'no_match' },
+  );
+
+  // Confirmed recipient with unreadable amount -> still flagged for amount review
+  assert.deepEqual(
+    decideVoteOutcome({
+      ocrMatchPct: 75,
+      ocrDetectedAmount: null,
+      serverTransRef: 'REF123',
+      clientTransRef: 'REF123',
+      expectedAmount: 50,
+    }),
+    { outcome: 'flagged', reviewReason: 'amount_null' },
   );
 });
