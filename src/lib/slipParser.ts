@@ -1,0 +1,273 @@
+import type { OcrReason } from '../types';
+import {
+  computeRecipientMatchPct,
+  hasDistinctiveKeyword,
+  parseOcrAmount,
+} from './ocrMatcher.ts';
+
+export interface OcrSlipResult {
+  ocrMatchPct: number;
+  ocrDetectedAmount: number | null;
+  ocrReason: OcrReason;
+  ocrFailed: boolean;
+}
+
+export interface DecodedSlipResult {
+  qrDecoded: boolean;
+  transRef: string;
+  rawPayload: string;
+  bankCode: string | null;
+  decodedAmount: number | null;
+  isPromptPayPaymentQr: boolean;
+}
+
+interface TlvTag {
+  tag: string;
+  value: string;
+}
+
+export function parseTlv(input: string): TlvTag[] | null {
+  if (!input || input.length < 4) return null;
+  const tags: TlvTag[] = [];
+  let cursor = 0;
+
+  while (cursor < input.length) {
+    if (cursor + 4 > input.length) return null;
+    const tag = input.slice(cursor, cursor + 2);
+    const lenStr = input.slice(cursor + 2, cursor + 4);
+    if (!/^\d{2}$/.test(tag) || !/^\d{2}$/.test(lenStr)) return null;
+    const len = Number.parseInt(lenStr, 10);
+    const start = cursor + 4;
+    const end = start + len;
+    if (end > input.length) return null;
+
+    tags.push({ tag, value: input.slice(start, end) });
+    cursor = end;
+  }
+
+  return tags.length > 0 ? tags : null;
+}
+
+export function parseThaiSlipQrString(rawPayload: string): DecodedSlipResult {
+  const payload = rawPayload.trim();
+  if (!payload) {
+    return {
+      qrDecoded: false,
+      transRef: '',
+      rawPayload: '',
+      bankCode: null,
+      decodedAmount: null,
+      isPromptPayPaymentQr: false,
+    };
+  }
+
+  const topTags = parseTlv(payload);
+  if (!topTags) {
+    return {
+      qrDecoded: false,
+      transRef: '',
+      rawPayload: payload,
+      bankCode: null,
+      decodedAmount: null,
+      isPromptPayPaymentQr: false,
+    };
+  }
+
+  const tagMap = new Map(topTags.map((t) => [t.tag, t.value]));
+  const tag00 = tagMap.get('00') ?? '';
+
+  if (tag00 === '01' && (tagMap.has('29') || tagMap.has('30'))) {
+    return {
+      qrDecoded: false,
+      transRef: '',
+      rawPayload: payload,
+      bankCode: null,
+      decodedAmount: tagMap.has('54') ? Number.parseFloat(tagMap.get('54')!) || null : null,
+      isPromptPayPaymentQr: true,
+    };
+  }
+
+  const nestedTags = parseTlv(tag00);
+  if (nestedTags) {
+    const nestedMap = new Map(nestedTags.map((t) => [t.tag, t.value]));
+    const transRef = nestedMap.get('02')?.trim() ?? '';
+    const bankCode = nestedMap.get('01')?.trim() ?? null;
+    const rawAmount = tagMap.get('54');
+    const parsedAmount = rawAmount ? Number.parseFloat(rawAmount) : NaN;
+    const decodedAmount =
+      Number.isFinite(parsedAmount) && parsedAmount > 0 ? parsedAmount : null;
+
+    if (transRef.length >= 6) {
+      return {
+        qrDecoded: true,
+        transRef,
+        rawPayload: payload,
+        bankCode,
+        decodedAmount,
+        isPromptPayPaymentQr: false,
+      };
+    }
+  }
+
+  return {
+    qrDecoded: false,
+    transRef: '',
+    rawPayload: payload,
+    bankCode: null,
+    decodedAmount: null,
+    isPromptPayPaymentQr: false,
+  };
+}
+
+function loadImageFromFile(file: File): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(objectUrl);
+      resolve(img);
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      reject(new Error('ไม่สามารถอ่านไฟล์รูปภาพได้'));
+    };
+    img.src = objectUrl;
+  });
+}
+
+/**
+ * Lazy-loads jsQR and decodes a bank transfer slip image on a downscaled canvas
+ * so mobile browsers decode quickly without UI lag.
+ */
+export async function decodeSlipImageFile(file: File): Promise<DecodedSlipResult> {
+  const [{ default: jsQR }, img] = await Promise.all([
+    import('jsqr'),
+    loadImageFromFile(file),
+  ]);
+
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) {
+    return {
+      qrDecoded: false,
+      transRef: '',
+      rawPayload: '',
+      bankCode: null,
+      decodedAmount: null,
+      isPromptPayPaymentQr: false,
+    };
+  }
+
+  const tryDecodeRegion = (
+    sx: number,
+    sy: number,
+    sw: number,
+    sh: number,
+    maxDim: number,
+  ): string | null => {
+    const scale = Math.min(1, maxDim / Math.max(sw, sh));
+    const w = Math.max(1, Math.round(sw * scale));
+    const h = Math.max(1, Math.round(sh * scale));
+    canvas.width = w;
+    canvas.height = h;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(img, sx, sy, sw, sh, 0, 0, w, h);
+    const imageData = ctx.getImageData(0, 0, w, h);
+    const code = jsQR(imageData.data, w, h, { inversionAttempts: 'attemptBoth' });
+    return code?.data ?? null;
+  };
+
+  // Pass 1: Downscaled full slip (fast on mobile)
+  let rawData = tryDecodeRegion(0, 0, img.naturalWidth, img.naturalHeight, 1100);
+
+  // Pass 2: Bottom half higher-res crop (Thai bank slips place Mini-QR at bottom)
+  if (!rawData && img.naturalHeight > 400) {
+    const halfY = Math.floor(img.naturalHeight * 0.45);
+    rawData = tryDecodeRegion(
+      0,
+      halfY,
+      img.naturalWidth,
+      img.naturalHeight - halfY,
+      1400,
+    );
+  }
+
+  if (!rawData) {
+    return {
+      qrDecoded: false,
+      transRef: '',
+      rawPayload: '',
+      bankCode: null,
+      decodedAmount: null,
+      isPromptPayPaymentQr: false,
+    };
+  }
+
+  return parseThaiSlipQrString(rawData);
+}
+
+/**
+ * Runs tesseract.js OCR (tha+eng) on a downscaled slip image canvas,
+ * scores the OCR text against the recipient keyword set, and parses the transfer amount.
+ * Never throws — returns an ocr_failed sentinel on any error or empty text.
+ */
+export async function runOcrOnSlip(
+  file: File,
+  expectedAmountThb: number,
+): Promise<OcrSlipResult> {
+  try {
+    const [{ createWorker }, img] = await Promise.all([
+      import('tesseract.js'),
+      loadImageFromFile(file),
+    ]);
+
+    // Downscale large mobile photos to max 1600px so OCR stays fast and memory-safe
+    const maxDim = 1600;
+    const scale = Math.min(1, maxDim / Math.max(img.naturalWidth, img.naturalHeight));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    }
+
+    const worker = await createWorker('tha+eng');
+    let text: string;
+    try {
+      const { data } = await worker.recognize(ctx ? canvas : file);
+      text = data.text ?? '';
+    } finally {
+      await worker.terminate();
+    }
+
+    if (text.trim().length < 5) {
+      return { ocrMatchPct: 0, ocrDetectedAmount: null, ocrReason: 'ocr_failed', ocrFailed: true };
+    }
+
+    const ocrMatchPct = computeRecipientMatchPct(text);
+    const ocrDetectedAmount = parseOcrAmount(text);
+
+    let ocrReason: OcrReason;
+    if (ocrMatchPct >= 50 && hasDistinctiveKeyword(text)) {
+      if (ocrDetectedAmount === null) {
+        ocrReason = 'amount_null';
+      } else if (ocrDetectedAmount < expectedAmountThb - 0.01) {
+        ocrReason = 'amount_low';
+      } else {
+        ocrReason = 'ocr_verified';
+      }
+    } else if (ocrMatchPct >= 1) {
+      ocrReason = 'partial_match';
+    } else {
+      ocrReason = 'no_match';
+    }
+
+    return { ocrMatchPct, ocrDetectedAmount, ocrReason, ocrFailed: false };
+  } catch {
+    return { ocrMatchPct: 0, ocrDetectedAmount: null, ocrReason: 'ocr_failed', ocrFailed: true };
+  }
+}

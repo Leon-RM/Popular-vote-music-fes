@@ -1,0 +1,230 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* =========================================================
+   High-Contrast Pixel Arcade Theme (Light Pink & Light Blue)
+   Blocky retro game cards (Bubble Bobble inspired, sharp edges)
+   ========================================================= */
+
+@layer base {
+  :root {
+    --bg-page:     #FBF7F9;
+    --bg-card:     #FFFFFF;
+    --bg-card-alt: #F1F8FC;
+    --ink:         #1E1630;
+    --ink-muted:   #5B5070;
+    --border:      #251B3A;
+    --shadow:      #251B3A;
+
+    /* School Colors: Light Pink + Light Blue (Calm, Readable Pairings) */
+    --pink:        #FFA6BE;
+    --pink-deep:   #C9184A;
+    --pink-lt:     #FFD6E2;
+    --pink-bg:     #FFF0F5;
+
+    --blue:        #8EE2F8;
+    --blue-deep:   #0369A1;
+    --blue-lt:     #CDEFFB;
+    --blue-bg:     #EEF9FE;
+
+    --yellow:      #FFE08A;
+    --yellow-lt:   #FFF6D6;
+    --green:       #86EFAC;
+    --purple:      #DDD6FE;
+  }
+
+  .dark {
+    --bg-page:     #141022;
+    --bg-card:     #1F1936;
+    --bg-card-alt: #182542;
+    --ink:         #F8F7FC;
+    --ink-muted:   #C4BDD8;
+    --border:      #6ED3F5;
+    --shadow:      #070412;
+
+    --pink:        #FF9AB4;
+    --pink-deep:   #FF9EBB;
+    --pink-lt:     #FF9AB4;
+    --pink-bg:     #32192E;
+
+    --blue:        #7CE0FA;
+    --blue-deep:   #7CE0FA;
+    --blue-lt:     #7CE0FA;
+    --blue-bg:     #132844;
+
+    --yellow:      #FFD166;
+    --yellow-lt:   #4A3B12;
+    --green:       #6EE7B7;
+    --purple:      #4C3A7A;
+  }
+
+  html {
+    font-family: 'IBM Plex Sans Thai', system-ui, -apple-system, sans-serif;
+    background-color: var(--bg-page);
+    color: var(--ink);
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    background-color: var(--bg-page);
+    color: var(--ink);
+    font-size: 15px;
+    line-height: 1.5;
+    background-image:
+      linear-gradient(45deg, rgba(255, 166, 190, 0.05) 25%, transparent 25%),
+      linear-gradient(-45deg, rgba(142, 226, 248, 0.05) 25%, transparent 25%);
+    background-size: 28px 28px;
+    background-position: 0 0, 14px 14px;
+  }
+
+  .dark body {
+    background-image:
+      linear-gradient(45deg, rgba(255, 154, 180, 0.04) 25%, transparent 25%),
+      linear-gradient(-45deg, rgba(124, 224, 250, 0.04) 25%, transparent 25%);
+  }
+}
+
+.font-pixel {
+  font-family: 'Silkscreen', 'IBM Plex Sans Thai', monospace;
+  letter-spacing: 0.03em;
+}
+
+/* Blocky Square Pixel Cards */
+.px-card,
+.pixel-card {
+  background: var(--bg-card);
+  border: 3px solid var(--border);
+  box-shadow: 4px 4px 0 var(--shadow);
+  border-radius: 0;
+}
+
+.px-card-alt,
+.pixel-card-alt {
+  background: var(--bg-card-alt);
+  border: 3px solid var(--border);
+  box-shadow: 4px 4px 0 var(--shadow);
+  border-radius: 0;
+}
+
+.px-card-pink,
+.pixel-card-pink {
+  background: var(--pink-bg);
+  border: 3px solid var(--border);
+  box-shadow: 4px 4px 0 var(--shadow);
+  border-radius: 0;
+}
+
+.px-card-blue,
+.pixel-card-blue {
+  background: var(--blue-bg);
+  border: 3px solid var(--border);
+  box-shadow: 4px 4px 0 var(--shadow);
+  border-radius: 0;
+}
+
+.px-inset {
+  background: var(--bg-card-alt);
+  border: 3px solid var(--border);
+  border-radius: 0;
+}
+
+/* Pressable Pixel Buttons — Always high-contrast dark ink on bright pastel fills */
+.px-btn,
+.pixel-btn {
+  border: 3px solid var(--border);
+  box-shadow: 4px 4px 0 var(--shadow);
+  border-radius: 0;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 80ms ease, box-shadow 80ms ease;
+  user-select: none;
+}
+
+.px-btn:hover:not(:disabled),
+.pixel-btn:hover:not(:disabled) {
+  transform: translate(-1px, -1px);
+  box-shadow: 5px 5px 0 var(--shadow);
+}
+
+.px-btn:active:not(:disabled),
+.pixel-btn:active:not(:disabled) {
+  transform: translate(3px, 3px);
+  box-shadow: 1px 1px 0 var(--shadow);
+}
+
+.px-btn:disabled,
+.pixel-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.px-btn-pink   { background: var(--pink);     color: #1A0B2E; }
+.px-btn-blue   { background: var(--blue);     color: #1A0B2E; }
+.px-btn-yellow { background: var(--yellow);   color: #1A0B2E; }
+.px-btn-green  { background: var(--green);    color: #1A0B2E; }
+.px-btn-white  { background: var(--bg-card);  color: var(--ink); }
+
+.px-input,
+.pixel-input {
+  border: 3px solid var(--border);
+  border-radius: 0;
+  background: var(--bg-card);
+  color: var(--ink);
+  font-size: 16px;
+}
+
+.px-input:focus,
+.pixel-input:focus {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--pink);
+}
+
+.px-badge,
+.pixel-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border: 2.5px solid var(--border);
+  border-radius: 0;
+  font-size: 12px;
+  font-weight: 700;
+  box-shadow: 2px 2px 0 var(--shadow);
+  white-space: nowrap;
+}
+
+.rank-1, .rank-badge-1 { background: #FFD166; color: #1A0B2E; }
+.rank-2, .rank-badge-2 { background: #90E0EF; color: #1A0B2E; }
+.rank-3, .rank-badge-3 { background: #FFB3C6; color: #1A0B2E; }
+.rank-n, .rank-badge-other { background: #E2E8F0; color: #1A0B2E; }
+
+@keyframes pop-once {
+  0%   { transform: scale(0.92); opacity: 0.5; }
+  70%  { transform: scale(1.03); }
+  100% { transform: scale(1); opacity: 1; }
+}
+.animate-pop,
+.animate-pop-once {
+  animation: pop-once 0.25s ease-out forwards;
+}
+
+@keyframes slide-up {
+  from { transform: translateY(36px); opacity: 0; }
+  to   { transform: translateY(0); opacity: 1; }
+}
+.animate-slide,
+.animate-slide-up {
+  animation: slide-up 0.25s ease-out forwards;
+}
+
+@keyframes bounce-sq {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-6px); }
+}
+.bounce-sq { animation: bounce-sq 0.8s ease-in-out infinite; }
+.delay-1 { animation-delay: 0.15s; }
+.delay-2 { animation-delay: 0.30s; }
+.delay-3 { animation-delay: 0.45s; }

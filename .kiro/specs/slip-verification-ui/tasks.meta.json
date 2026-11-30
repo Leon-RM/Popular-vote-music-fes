@@ -1,0 +1,159 @@
+{
+  "pbtResults": {},
+  "executionHistory": {
+    "1.1 Update `supabase/schema.sql` with OCR evidence columns and refresh test data": [
+      {
+        "executionId": "5c6a3e68-ef11-4e59-a711-6fac5cac4d4d",
+        "chatSessionId": "sess_929e76e5-c64a-46df-a065-d91d4fd3b6b6",
+        "timestamp": 1795799670417
+      },
+      {
+        "executionId": "5c6a3e68-ef11-4e59-a711-6fac5cac4d4d",
+        "chatSessionId": "sess_929e76e5-c64a-46df-a065-d91d4fd3b6b6",
+        "timestamp": 1795799779293
+      }
+    ],
+    "1.2 Extend `VoteRecord` in `src/types.ts`": [
+      {
+        "executionId": "5c6a3e68-ef11-4e59-a711-6fac5cac4d4d",
+        "chatSessionId": "sess_929e76e5-c64a-46df-a065-d91d4fd3b6b6",
+        "timestamp": 1795799674601
+      },
+      {
+        "executionId": "5c6a3e68-ef11-4e59-a711-6fac5cac4d4d",
+        "chatSessionId": "sess_929e76e5-c64a-46df-a065-d91d4fd3b6b6",
+        "timestamp": 1795799783112
+      }
+    ],
+    "2.1 Create `src/lib/ocrMatcher.ts` with keyword scoring": [
+      {
+        "executionId": "5c6a3e68-ef11-4e59-a711-6fac5cac4d4d",
+        "chatSessionId": "sess_929e76e5-c64a-46df-a065-d91d4fd3b6b6",
+        "timestamp": 1795799678061
+      },
+      {
+        "executionId": "5c6a3e68-ef11-4e59-a711-6fac5cac4d4d",
+        "chatSessionId": "sess_929e76e5-c64a-46df-a065-d91d4fd3b6b6",
+        "timestamp": 1795799787996
+      }
+    ],
+    "2.2 Implement amount parsing in `src/lib/ocrMatcher.ts`": [
+      {
+        "executionId": "5c6a3e68-ef11-4e59-a711-6fac5cac4d4d",
+        "chatSessionId": "sess_929e76e5-c64a-46df-a065-d91d4fd3b6b6",
+        "timestamp": 1795799681428
+      },
+      {
+        "executionId": "5c6a3e68-ef11-4e59-a711-6fac5cac4d4d",
+        "chatSessionId": "sess_929e76e5-c64a-46df-a065-d91d4fd3b6b6",
+        "timestamp": 1795799791229
+      }
+    ],
+    "1. Database migration and shared types": [
+      {
+        "executionId": "5c6a3e68-ef11-4e59-a711-6fac5cac4d4d",
+        "chatSessionId": "sess_929e76e5-c64a-46df-a065-d91d4fd3b6b6",
+        "timestamp": 1795799783448
+      }
+    ],
+    "2. Pure OCR matcher library": [
+      {
+        "executionId": "5c6a3e68-ef11-4e59-a711-6fac5cac4d4d",
+        "chatSessionId": "sess_929e76e5-c64a-46df-a065-d91d4fd3b6b6",
+        "timestamp": 1795799791554
+      }
+    ],
+    "3.1 Add `runOcrOnSlip` to `src/lib/slipParser.ts`": [
+      {
+        "executionId": "5c6a3e68-ef11-4e59-a711-6fac5cac4d4d",
+        "chatSessionId": "sess_929e76e5-c64a-46df-a065-d91d4fd3b6b6",
+        "timestamp": 1795799801981
+      },
+      {
+        "executionId": "5c6a3e68-ef11-4e59-a711-6fac5cac4d4d",
+        "chatSessionId": "sess_929e76e5-c64a-46df-a065-d91d4fd3b6b6",
+        "timestamp": 1795800308287
+      }
+    ],
+    "4.1 Extract a pure decision function in `api/_lib/slipVerify.ts` or a new `api/_lib/voteDecision.ts`": [
+      {
+        "executionId": "5c6a3e68-ef11-4e59-a711-6fac5cac4d4d",
+        "chatSessionId": "sess_929e76e5-c64a-46df-a065-d91d4fd3b6b6",
+        "timestamp": 1795799805728
+      },
+      {
+        "executionId": "5c6a3e68-ef11-4e59-a711-6fac5cac4d4d",
+        "chatSessionId": "sess_929e76e5-c64a-46df-a065-d91d4fd3b6b6",
+        "timestamp": 1795800312865
+      }
+    ],
+    "3. Slip OCR runner": [
+      {
+        "executionId": "5c6a3e68-ef11-4e59-a711-6fac5cac4d4d",
+        "chatSessionId": "sess_929e76e5-c64a-46df-a065-d91d4fd3b6b6",
+        "timestamp": 1795800308867
+      }
+    ],
+    "4.2 Rework `POST /api/vote` in `api/vote.ts`": [
+      {
+        "executionId": "5c6a3e68-ef11-4e59-a711-6fac5cac4d4d",
+        "chatSessionId": "sess_929e76e5-c64a-46df-a065-d91d4fd3b6b6",
+        "timestamp": 1795800316377
+      },
+      {
+        "executionId": "5c6a3e68-ef11-4e59-a711-6fac5cac4d4d",
+        "chatSessionId": "sess_929e76e5-c64a-46df-a065-d91d4fd3b6b6",
+        "timestamp": 1795800650777
+      }
+    ],
+    "4. Server decision tree": [
+      {
+        "executionId": "5c6a3e68-ef11-4e59-a711-6fac5cac4d4d",
+        "chatSessionId": "sess_929e76e5-c64a-46df-a065-d91d4fd3b6b6",
+        "timestamp": 1795800651371
+      }
+    ],
+    "5.1 Update `api/admin/overview.ts` votes query and mapper": [
+      {
+        "executionId": "d9d3cd34-8a4f-4d9f-b72f-cd7e743f8f7f",
+        "chatSessionId": "sess_929e76e5-c64a-46df-a065-d91d4fd3b6b6",
+        "timestamp": 1795800799076
+      }
+    ],
+    "6.1 Wire OCR into `src/components/VoteModal.tsx`": [
+      {
+        "executionId": "d9d3cd34-8a4f-4d9f-b72f-cd7e743f8f7f",
+        "chatSessionId": "sess_929e76e5-c64a-46df-a065-d91d4fd3b6b6",
+        "timestamp": 1795800803257
+      }
+    ],
+    "6.2 Enlarge VoteModal rose icons": [
+      {
+        "executionId": "d9d3cd34-8a4f-4d9f-b72f-cd7e743f8f7f",
+        "chatSessionId": "sess_929e76e5-c64a-46df-a065-d91d4fd3b6b6",
+        "timestamp": 1795800807646
+      }
+    ],
+    "7.1 Add OCR badge and reason columns to `src/pages/AdminPage.tsx`": [
+      {
+        "executionId": "d9d3cd34-8a4f-4d9f-b72f-cd7e743f8f7f",
+        "chatSessionId": "sess_929e76e5-c64a-46df-a065-d91d4fd3b6b6",
+        "timestamp": 1795800810959
+      }
+    ],
+    "8.1 Redesign `src/pages/AudiencePage.tsx` band grid": [
+      {
+        "executionId": "d9d3cd34-8a4f-4d9f-b72f-cd7e743f8f7f",
+        "chatSessionId": "sess_929e76e5-c64a-46df-a065-d91d4fd3b6b6",
+        "timestamp": 1795800814484
+      }
+    ],
+    "8.2 Simplify `src/pages/StagePage.tsx` band rows": [
+      {
+        "executionId": "d9d3cd34-8a4f-4d9f-b72f-cd7e743f8f7f",
+        "chatSessionId": "sess_929e76e5-c64a-46df-a065-d91d4fd3b6b6",
+        "timestamp": 1795800817778
+      }
+    ]
+  }
+}

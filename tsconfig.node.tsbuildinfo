@@ -1,0 +1,1 @@
+{"root":["./vite.config.ts","./api/scores.ts","./api/vote.ts","./api/_lib/auth.ts","./api/_lib/eventstatus.ts","./api/_lib/slipverify.ts","./api/_lib/supabase.ts","./api/_lib/votedecision.ts","./api/admin/bands.ts","./api/admin/event.ts","./api/admin/export.ts","./api/admin/overview.ts","./api/admin/votes.ts"],"version":"5.9.3"}
