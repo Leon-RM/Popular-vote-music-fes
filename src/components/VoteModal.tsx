@@ -3,7 +3,6 @@ import type { BandItem } from '../types';
 import { ROSE_PRICE_THB, downloadCanvasAsPng, getConfiguredPromptPayId, renderPromptPayQrToCanvas } from '../lib/promptpay';
 import {
   decodeSlipImageFile,
-  isRecipientMatchConfirmed,
   runOcrOnSlip,
   type DecodedSlipResult,
   type OcrSlipResult,
@@ -55,6 +54,7 @@ export function VoteModal({ band, onClose, onVoteCompleted }: VoteModalProps) {
 
   const qrCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const slipScanIdRef = useRef(0);
 
   const parsedRoses = Math.max(1, Math.floor(Number(rosesInput) || 1));
   const amountThb = parsedRoses * ROSE_PRICE_THB;
@@ -82,7 +82,11 @@ export function VoteModal({ band, onClose, onVoteCompleted }: VoteModalProps) {
   const adj = (v: number) => { setRosesInput(String(Math.max(1, Math.min(10000, Math.floor(v))))); setSubmitError(null); };
 
   const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]; if (!file) return;
+    const input = e.target;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    const scanId = ++slipScanIdRef.current;
     if (slipPreviewUrl) URL.revokeObjectURL(slipPreviewUrl);
     setSlipFile(file);
     setSlipPreviewUrl(URL.createObjectURL(file));
@@ -92,6 +96,7 @@ export function VoteModal({ band, onClose, onVoteCompleted }: VoteModalProps) {
     setSubmitError(null);
     setSubmitNotice(null);
     setDecodingSlip(true);
+    setRunningOcr(false);
 
     let decoded: DecodedSlipResult;
     try {
@@ -104,22 +109,18 @@ export function VoteModal({ band, onClose, onVoteCompleted }: VoteModalProps) {
         bankCode: null,
         decodedAmount: null,
         isPromptPayPaymentQr: false,
+        reason: 'image_decode_error',
       };
     } finally {
-      setDecodingSlip(false);
+      if (scanId === slipScanIdRef.current) setDecodingSlip(false);
     }
 
+    if (scanId !== slipScanIdRef.current) return;
     setDecodedSlip(decoded);
 
     // A receive-money QR is not proof of an outgoing transfer. Reject it before OCR or submission.
     if (decoded.isPromptPayPaymentQr) {
-      setSlipError('นี่คือคิวอาร์รับเงิน ไม่ใช่สลิปการจ่ายเงิน ระบบไม่รับสลิปนี้');
-      return;
-    }
-
-    // Mandatory Mini-QR check: reject immediately on client if no QR code is found
-    if (!decoded.qrDecoded) {
-      setSlipError('ไม่พบ QR Code บนสลิป กรุณาอัปโหลดรูปสลิปโอนเงินเต็มใบที่เห็น QR Code ชัดเจน');
+      setSlipError('คิวอาร์รับเงินไม่ใช่สลิปโอนเงิน');
       return;
     }
 
@@ -127,13 +128,22 @@ export function VoteModal({ band, onClose, onVoteCompleted }: VoteModalProps) {
     setRunningOcr(true);
     try {
       const ocr = await runOcrOnSlip(file, amountThb);
+      if (scanId !== slipScanIdRef.current) return;
       setOcrResult(ocr);
-      if (!isRecipientMatchConfirmed(ocr)) {
-        setSlipError('ชื่อบัญชีไม่ตรงกับบัญชีในระบบ หรือไม่สามารถอ่านชื่อได้ชัดเจน ระบบไม่รับสลิปนี้');
-      }
     } finally {
-      setRunningOcr(false);
+      if (scanId === slipScanIdRef.current) setRunningOcr(false);
     }
+  };
+
+  const currentOcrReason = (result: OcrSlipResult | null) => {
+    if (!result) return 'ocr_pending';
+    if (result.ocrFailed) return 'ocr_failed';
+    if (result.ocrRecipientMismatch) return 'no_match';
+    if (result.ocrMatchPct >= 50) {
+      if (result.ocrDetectedAmount === null) return 'amount_null';
+      return result.ocrDetectedAmount >= amountThb - 0.01 ? 'ocr_verified' : 'amount_low';
+    }
+    return 'partial_match';
   };
 
   const canSubmit =
@@ -142,8 +152,7 @@ export function VoteModal({ band, onClose, onVoteCompleted }: VoteModalProps) {
     !runningOcr &&
     !submitting &&
     !slipError &&
-    decodedSlip?.qrDecoded === true &&
-    isRecipientMatchConfirmed(ocrResult);
+    ocrResult !== null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -163,7 +172,8 @@ export function VoteModal({ band, onClose, onVoteCompleted }: VoteModalProps) {
           ocrMatchPct: ocrResult?.ocrMatchPct ?? 0,
           ocrDetectedAmount: ocrResult?.ocrDetectedAmount ?? null,
           ocrFailed: ocrResult?.ocrFailed ?? false,
-          ocrReason: ocrResult?.ocrReason ?? 'ocr_failed',
+          ocrRecipientMismatch: ocrResult?.ocrRecipientMismatch ?? false,
+          ocrReason: currentOcrReason(ocrResult),
         }),
       });
       const data = (await res.json().catch(() => ({}))) as { status?: string; message?: string; error?: string };
@@ -249,7 +259,13 @@ export function VoteModal({ band, onClose, onVoteCompleted }: VoteModalProps) {
                     <button type="button" onClick={() => adj(parsedRoses - 1)} aria-label="ลด"
                       className="px-btn px-btn-pink min-h-[44px] min-w-[44px] text-xl">−</button>
                     <input type="number" inputMode="numeric" min={1} max={10000} value={rosesInput}
-                      onChange={(e) => { const v = e.target.value; if (v === '' || /^\d+$/.test(v)) setRosesInput(v); }}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        if (v === '' || /^\d+$/.test(v)) {
+                          setRosesInput(v);
+                          setSubmitError(null);
+                        }
+                      }}
                       onBlur={() => { if (!rosesInput || Number(rosesInput) < 1) setRosesInput('1'); }}
                       className="px-input flex-1 min-h-[44px] text-center text-lg font-pixel px-2" />
                     <button type="button" onClick={() => adj(parsedRoses + 1)} aria-label="เพิ่ม"
@@ -351,6 +367,10 @@ export function VoteModal({ band, onClose, onVoteCompleted }: VoteModalProps) {
                           </p>
                         ) : decodedSlip?.qrDecoded ? (
                           <p className="text-emerald-700 dark:text-emerald-300 font-bold">✅ อ่าน Mini-QR สำเร็จ</p>
+                        ) : decodedSlip ? (
+                          <p className="text-amber-700 dark:text-amber-300 font-bold">
+                            QR: {decodedSlip.reason ?? 'qr_not_found'} • ส่งตรวจสอบได้
+                          </p>
                         ) : null}
 
                         {runningOcr ? (
@@ -358,10 +378,11 @@ export function VoteModal({ band, onClose, onVoteCompleted }: VoteModalProps) {
                             🔎 กำลังอ่านชื่อบัญชีและยอดเงิน (OCR)...
                           </p>
                         ) : ocrResult && !slipError ? (
-                          <p className="text-[11px] font-bold" style={{ color: ocrResult.ocrMatchPct >= 50 ? 'var(--blue-deep)' : 'var(--ink-muted)' }}>
-                            {ocrResult.ocrFailed
-                              ? '❌ อ่านชื่อบัญชีไม่ชัดเจน ระบบไม่รับสลิปนี้'
-                              : `บัญชีตรง ${ocrResult.ocrMatchPct}%${ocrResult.ocrDetectedAmount !== null ? ` • ยอด ${ocrResult.ocrDetectedAmount.toLocaleString('th-TH')} ฿` : ' • ไม่พบยอดเงินใน OCR'}`}
+                          <p className="text-[11px] font-bold" style={{ color: ocrResult.ocrRecipientMismatch ? '#dc2626' : 'var(--ink-muted)' }}>
+                            OCR: {currentOcrReason(ocrResult)} • บัญชีตรง {ocrResult.ocrMatchPct}%
+                            {ocrResult.ocrRecipientMismatch && ' • ชื่อบัญชีผู้รับไม่ตรง'}
+                            {ocrResult.ocrDetectedAmount !== null ? ` • ยอด ${ocrResult.ocrDetectedAmount.toLocaleString('th-TH')} ฿` : ''}
+                            {!ocrResult.ocrRecipientMismatch && ' • ส่งตรวจสอบได้'}
                           </p>
                         ) : null}
                       </div>

@@ -2,6 +2,7 @@ import type { OcrReason } from '../types';
 import {
   computeRecipientMatchPct,
   hasDistinctiveKeyword,
+  hasRecipientMismatchEvidence,
   parseOcrAmount,
 } from './ocrMatcher.ts';
 
@@ -10,9 +11,10 @@ export interface OcrSlipResult {
   ocrDetectedAmount: number | null;
   ocrReason: OcrReason;
   ocrFailed: boolean;
+  ocrRecipientMismatch: boolean;
 }
 
-/** A slip can be submitted only when OCR positively confirms the recipient. */
+/** A recipient is confirmed for automatic verification only when OCR reaches this threshold. */
 export function isRecipientMatchConfirmed(
   result: Pick<OcrSlipResult, 'ocrMatchPct' | 'ocrFailed'> | null,
 ): boolean {
@@ -26,6 +28,7 @@ export interface DecodedSlipResult {
   bankCode: string | null;
   decodedAmount: number | null;
   isPromptPayPaymentQr: boolean;
+  reason?: string;
 }
 
 interface TlvTag {
@@ -65,6 +68,7 @@ export function parseThaiSlipQrString(rawPayload: string): DecodedSlipResult {
       bankCode: null,
       decodedAmount: null,
       isPromptPayPaymentQr: false,
+      reason: 'empty_payload',
     };
   }
 
@@ -77,6 +81,7 @@ export function parseThaiSlipQrString(rawPayload: string): DecodedSlipResult {
       bankCode: null,
       decodedAmount: null,
       isPromptPayPaymentQr: false,
+      reason: 'not_tlv',
     };
   }
 
@@ -91,6 +96,7 @@ export function parseThaiSlipQrString(rawPayload: string): DecodedSlipResult {
       bankCode: null,
       decodedAmount: tagMap.has('54') ? Number.parseFloat(tagMap.get('54')!) || null : null,
       isPromptPayPaymentQr: true,
+      reason: 'promptpay_payment_qr',
     };
   }
 
@@ -112,6 +118,7 @@ export function parseThaiSlipQrString(rawPayload: string): DecodedSlipResult {
         bankCode,
         decodedAmount,
         isPromptPayPaymentQr: false,
+        reason: 'transfer_slip_qr',
       };
     }
   }
@@ -123,6 +130,7 @@ export function parseThaiSlipQrString(rawPayload: string): DecodedSlipResult {
     bankCode: null,
     decodedAmount: null,
     isPromptPayPaymentQr: false,
+    reason: 'missing_trans_ref',
   };
 }
 
@@ -171,22 +179,48 @@ export async function decodeSlipImageFile(file: File): Promise<DecodedSlipResult
     sw: number,
     sh: number,
     maxDim: number,
+    rotation = 0,
   ): string | null => {
     const scale = Math.min(1, maxDim / Math.max(sw, sh));
-    const w = Math.max(1, Math.round(sw * scale));
-    const h = Math.max(1, Math.round(sh * scale));
+    const sourceWidth = Math.max(1, Math.round(sw * scale));
+    const sourceHeight = Math.max(1, Math.round(sh * scale));
+    const rotated = rotation === 90 || rotation === 270;
+    const w = rotated ? sourceHeight : sourceWidth;
+    const h = rotated ? sourceWidth : sourceHeight;
     canvas.width = w;
     canvas.height = h;
     ctx.fillStyle = '#FFFFFF';
     ctx.fillRect(0, 0, w, h);
-    ctx.drawImage(img, sx, sy, sw, sh, 0, 0, w, h);
+    ctx.save();
+    ctx.translate(w / 2, h / 2);
+    ctx.rotate((rotation * Math.PI) / 180);
+    ctx.drawImage(
+      img,
+      sx,
+      sy,
+      sw,
+      sh,
+      -sourceWidth / 2,
+      -sourceHeight / 2,
+      sourceWidth,
+      sourceHeight,
+    );
+    ctx.restore();
     const imageData = ctx.getImageData(0, 0, w, h);
     const code = jsQR(imageData.data, w, h, { inversionAttempts: 'attemptBoth' });
     return code?.data ?? null;
   };
 
-  // Pass 1: Downscaled full slip (fast on mobile)
-  let rawData = tryDecodeRegion(0, 0, img.naturalWidth, img.naturalHeight, 1100);
+  // Start with a higher-resolution pass; phone screenshots often have a small Mini-QR.
+  let rawData = tryDecodeRegion(0, 0, img.naturalWidth, img.naturalHeight, 1600);
+
+  // Some mobile image pipelines preserve a sideways EXIF orientation in the decoded bitmap.
+  if (!rawData) {
+    for (const rotation of [90, 180, 270]) {
+      rawData = tryDecodeRegion(0, 0, img.naturalWidth, img.naturalHeight, 1600, rotation);
+      if (rawData) break;
+    }
+  }
 
   // Pass 2: Bottom half higher-res crop (Thai bank slips place Mini-QR at bottom)
   if (!rawData && img.naturalHeight > 400) {
@@ -208,6 +242,7 @@ export async function decodeSlipImageFile(file: File): Promise<DecodedSlipResult
       bankCode: null,
       decodedAmount: null,
       isPromptPayPaymentQr: false,
+      reason: 'qr_not_found',
     };
   }
 
@@ -252,14 +287,23 @@ export async function runOcrOnSlip(
     }
 
     if (text.trim().length < 5) {
-      return { ocrMatchPct: 0, ocrDetectedAmount: null, ocrReason: 'ocr_failed', ocrFailed: true };
+      return {
+        ocrMatchPct: 0,
+        ocrDetectedAmount: null,
+        ocrReason: 'ocr_failed',
+        ocrFailed: true,
+        ocrRecipientMismatch: false,
+      };
     }
 
     const ocrMatchPct = computeRecipientMatchPct(text);
     const ocrDetectedAmount = parseOcrAmount(text);
+    const ocrRecipientMismatch = ocrMatchPct === 0 && hasRecipientMismatchEvidence(text);
 
     let ocrReason: OcrReason;
-    if (ocrMatchPct >= 50 && hasDistinctiveKeyword(text)) {
+    if (ocrRecipientMismatch) {
+      ocrReason = 'no_match';
+    } else if (ocrMatchPct >= 50 && hasDistinctiveKeyword(text)) {
       if (ocrDetectedAmount === null) {
         ocrReason = 'amount_null';
       } else if (ocrDetectedAmount < expectedAmountThb - 0.01) {
@@ -267,14 +311,18 @@ export async function runOcrOnSlip(
       } else {
         ocrReason = 'ocr_verified';
       }
-    } else if (ocrMatchPct >= 1) {
-      ocrReason = 'partial_match';
     } else {
-      ocrReason = 'no_match';
+      ocrReason = 'partial_match';
     }
 
-    return { ocrMatchPct, ocrDetectedAmount, ocrReason, ocrFailed: false };
+    return { ocrMatchPct, ocrDetectedAmount, ocrReason, ocrFailed: false, ocrRecipientMismatch };
   } catch {
-    return { ocrMatchPct: 0, ocrDetectedAmount: null, ocrReason: 'ocr_failed', ocrFailed: true };
+    return {
+      ocrMatchPct: 0,
+      ocrDetectedAmount: null,
+      ocrReason: 'ocr_failed',
+      ocrFailed: true,
+      ocrRecipientMismatch: false,
+    };
   }
 }

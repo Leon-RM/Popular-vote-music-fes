@@ -58,6 +58,14 @@ export function hasDistinctiveKeyword(ocrText: string): boolean {
 }
 
 /**
+ * Detects a readable recipient field that contains none of the configured recipient names.
+ * A missing keyword without recipient-field context is treated as uncertain OCR instead.
+ */
+export function hasRecipientMismatchEvidence(ocrText: string): boolean {
+  return /ผู้รับ|ไปยัง|โอนให้|ชื่อบัญชีปลายทาง|\b(?:to|recipient|beneficiary)\b/i.test(ocrText);
+}
+
+/**
  * Scores OCR text 0–100 against the recipient keyword set.
  * Normalizes against a 4-keyword target (since real slips are typically Thai-only or English-only).
  * Caps at 40 if no distinctive keyword is present so generic words alone never auto-verify.

@@ -9,7 +9,6 @@
 export type VoteOutcome =
   | 'verified'
   | 'flagged'
-  | 'rejected_amount'
   | 'rejected_no_match';
 
 export interface VoteDecisionInput {
@@ -19,6 +18,8 @@ export interface VoteDecisionInput {
   ocrDetectedAmount: number | null;
   /** True when client OCR crashed or returned unreadable/empty text */
   ocrFailed?: boolean;
+  /** True only when readable OCR found a recipient field with no configured-name match */
+  ocrRecipientMismatch?: boolean;
   /** Transaction reference parsed server-side from the TLV payload */
   serverTransRef: string;
   /** Transaction reference supplied by the client */
@@ -37,26 +38,38 @@ export interface VoteDecisionResult {
  * Decides the vote outcome from server-side inputs.
  *
  * Decision rules (in priority order):
- * 1. OCR failed or recipient match < 50  →  rejected_no_match  ("no_match")
- * 2. Strong recipient match (≥ 50):
- *    a. ocrDetectedAmount ≥ expectedAmount − 0.01  →  verified  ("ocr_verified")
- *    b. ocrDetectedAmount <  expectedAmount − 0.01  →  rejected_amount  ("amount_low")
- *    c. ocrDetectedAmount === null                  →  flagged  ("amount_null")
+ * 1. Readable OCR explicitly identifying a different recipient → rejected_no_match ("no_match")
+ * 2. Unreadable/partial OCR or amount uncertainty → flagged for admin review
+ * 3. Strong recipient match (≥ 50):
+ *    a. ocrDetectedAmount ≥ expectedAmount − 0.01 → verified ("ocr_verified")
+ *    b. otherwise → flagged for admin review
  *
- * A recipient name that cannot be confirmed is never sent for admin review.
+ * Uncertain OCR is sent for admin review; only a clearly detected mismatch is rejected.
  * Additionally: when both serverTransRef and clientTransRef are non-empty and
  * disagree, the reviewReason is overridden to "ref_mismatch" (outcome unchanged).
  */
 export function decideVoteOutcome(input: VoteDecisionInput): VoteDecisionResult {
-  const { ocrMatchPct, ocrDetectedAmount, ocrFailed, serverTransRef, clientTransRef, expectedAmount } = input;
+  const {
+    ocrMatchPct,
+    ocrDetectedAmount,
+    ocrFailed,
+    ocrRecipientMismatch,
+    serverTransRef,
+    clientTransRef,
+    expectedAmount,
+  } = input;
 
   let outcome: VoteOutcome;
   let reviewReason: string;
 
-  if (ocrFailed || ocrMatchPct < 50) {
-    // The recipient must be confirmed; partial, absent, and unreadable matches are rejected.
+  if (!ocrFailed && ocrRecipientMismatch) {
+    // Missing a keyword alone is not proof of a mismatch; require recipient-field evidence.
     outcome = 'rejected_no_match';
     reviewReason = 'no_match';
+  } else if (ocrFailed || ocrMatchPct < 50) {
+    // Mobile OCR can be incomplete; uncertain recipient matches need human review.
+    outcome = 'flagged';
+    reviewReason = ocrFailed ? 'ocr_failed' : 'partial_match';
   } else if (ocrDetectedAmount === null) {
     // The recipient matches, but the amount needs human review.
     outcome = 'flagged';
@@ -65,7 +78,8 @@ export function decideVoteOutcome(input: VoteDecisionInput): VoteDecisionResult 
     outcome = 'verified';
     reviewReason = 'ocr_verified';
   } else {
-    outcome = 'rejected_amount';
+    // An amount discrepancy is reviewable and must not hard-reject a valid transfer slip.
+    outcome = 'flagged';
     reviewReason = 'amount_low';
   }
 

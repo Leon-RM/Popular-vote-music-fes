@@ -8,6 +8,7 @@ import { decideVoteOutcome } from '../api/_lib/voteDecision.ts';
 import {
   computeRecipientMatchPct,
   hasDistinctiveKeyword,
+  hasRecipientMismatchEvidence,
   parseOcrAmount,
 } from '../src/lib/ocrMatcher.ts';
 import { isRecipientMatchConfirmed, parseThaiSlipQrString } from '../src/lib/slipParser.ts';
@@ -124,6 +125,7 @@ test('parseThaiSlipPayload extracts amount when Tag 54 is present', () => {
 test('parseThaiSlipPayload flags unreadable or empty payloads', () => {
   assert.equal(parseThaiSlipPayload('').isValidSlipQr, false);
   assert.equal(parseThaiSlipPayload('not-a-valid-qr').isValidSlipQr, false);
+  assert.equal(parseThaiSlipQrString('not-a-valid-qr').reason, 'not_tlv');
 });
 
 test('resolveEffectiveEventStatus handles manual override and closes_at cutoff', () => {
@@ -184,6 +186,8 @@ test('ocrMatcher handles Thai/English keywords, tone-mark normalization, and tru
   const nonMatchingSlip = 'โอนเงินค่าข้าว ร้านอาหารตามสั่ง 45.00 บาท';
   assert.equal(computeRecipientMatchPct(nonMatchingSlip), 0);
   assert.equal(parseOcrAmount(nonMatchingSlip), 45);
+  assert.equal(hasRecipientMismatchEvidence(nonMatchingSlip), false);
+  assert.equal(hasRecipientMismatchEvidence('โอนเงิน ไปยัง ร้านอาหารตามสั่ง 45.00 บาท'), true);
 });
 
 test('client submission gate requires a confirmed recipient match', () => {
@@ -212,6 +216,7 @@ test('decideVoteOutcome enforces verified, flagged, rejected, and strict recipie
     decideVoteOutcome({
       ocrMatchPct: 0,
       ocrDetectedAmount: 50,
+      ocrRecipientMismatch: true,
       serverTransRef: 'REF123',
       clientTransRef: 'REF123',
       expectedAmount: 50,
@@ -219,7 +224,7 @@ test('decideVoteOutcome enforces verified, flagged, rejected, and strict recipie
     { outcome: 'rejected_no_match', reviewReason: 'no_match' },
   );
 
-  // Lower amount -> rejected
+  // Lower amount -> review queue, not a hard rejection
   assert.deepEqual(
     decideVoteOutcome({
       ocrMatchPct: 75,
@@ -228,10 +233,10 @@ test('decideVoteOutcome enforces verified, flagged, rejected, and strict recipie
       clientTransRef: 'REF123',
       expectedAmount: 50,
     }),
-    { outcome: 'rejected_amount', reviewReason: 'amount_low' },
+    { outcome: 'flagged', reviewReason: 'amount_low' },
   );
 
-  // OCR failed: recipient is unconfirmed -> rejected without admin review
+  // OCR failure is uncertain and must reach the review queue.
   assert.deepEqual(
     decideVoteOutcome({
       ocrMatchPct: 0,
@@ -241,10 +246,10 @@ test('decideVoteOutcome enforces verified, flagged, rejected, and strict recipie
       clientTransRef: 'REF123',
       expectedAmount: 50,
     }),
-    { outcome: 'rejected_no_match', reviewReason: 'no_match' },
+    { outcome: 'flagged', reviewReason: 'ocr_failed' },
   );
 
-  // Partial recipient match -> rejected without admin review
+  // A partial match is uncertain and must reach the review queue.
   assert.deepEqual(
     decideVoteOutcome({
       ocrMatchPct: 25,
@@ -253,7 +258,19 @@ test('decideVoteOutcome enforces verified, flagged, rejected, and strict recipie
       clientTransRef: 'REF123',
       expectedAmount: 50,
     }),
-    { outcome: 'rejected_no_match', reviewReason: 'no_match' },
+    { outcome: 'flagged', reviewReason: 'partial_match' },
+  );
+
+  // No match without a recognized recipient field is not proof of a mismatch.
+  assert.deepEqual(
+    decideVoteOutcome({
+      ocrMatchPct: 0,
+      ocrDetectedAmount: 50,
+      serverTransRef: 'REF123',
+      clientTransRef: 'REF123',
+      expectedAmount: 50,
+    }),
+    { outcome: 'flagged', reviewReason: 'partial_match' },
   );
 
   // Confirmed recipient with unreadable amount -> still flagged for amount review

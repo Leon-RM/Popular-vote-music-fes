@@ -21,6 +21,7 @@ interface VoteRequestBody {
   ocrMatchPct?: unknown;
   ocrDetectedAmount?: unknown;
   ocrFailed?: unknown;
+  ocrRecipientMismatch?: unknown;
   ocrReason?: unknown;
 }
 
@@ -51,6 +52,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         ? body.ocrDetectedAmount
         : null;
     const ocrFailed = body.ocrFailed === true;
+    const ocrRecipientMismatch = body.ocrRecipientMismatch === true;
     const clientOcrReason = typeof body.ocrReason === 'string' ? body.ocrReason.slice(0, 64) : '';
     // Client reason is diagnostic only — never used for the decision or review_reason.
 
@@ -117,7 +119,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const isPromptPayQr = parsed.isPromptPayPaymentQr;
     if (isPromptPayQr) {
       return res.status(400).json({
-        error: 'นี่คือคิวอาร์รับเงิน ไม่ใช่สลิปการจ่ายเงิน ระบบไม่รับสลิปนี้',
+        error: 'คิวอาร์รับเงินไม่ใช่สลิปโอนเงิน',
       });
     }
 
@@ -177,6 +179,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       ocrMatchPct,
       ocrDetectedAmount,
       ocrFailed,
+      ocrRecipientMismatch,
       serverTransRef,
       clientTransRef,
       expectedAmount,
@@ -185,13 +188,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     if (decision.outcome === 'rejected_no_match') {
       return res.status(400).json({
-        error: 'ชื่อบัญชีไม่ตรงกับบัญชีในระบบ หรือไม่สามารถอ่านชื่อได้ชัดเจน ระบบไม่รับสลิปนี้',
-      });
-    }
-
-    if (decision.outcome === 'rejected_amount') {
-      return res.status(400).json({
-        error: 'ยอดเงินไม่ตรงกับจำนวนดอกกุหลาบที่เลือก ระบบไม่รับสลิปนี้',
+        error: 'ชื่อบัญชีผู้รับไม่ตรง',
       });
     }
 
