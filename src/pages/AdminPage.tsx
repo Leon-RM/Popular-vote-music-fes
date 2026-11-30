@@ -10,6 +10,7 @@ import {
   clearQrConfig,
   extractMerchantQrTemplate,
   getSavedQrConfig,
+  normalizePromptPayReceiverId,
   saveQrConfig,
   type PromptPayConfig,
 } from '../lib/promptpay';
@@ -653,13 +654,10 @@ export function AdminPage() {
                 <div className="flex flex-wrap items-center justify-between gap-1.5">
                   <div>
                     <h3 className="text-xs font-bold flex items-center gap-1.5">
-                      💳 บัญชีรับเงิน / Thai QR Merchant (Tag 30 & Tag 29)
+                      💳 บัญชี PromptPay (Tag 29)
                     </h3>
                     <p className="text-[11px] text-[var(--ink-muted)]">
                       ปัจจุบัน: <strong className="font-mono text-[var(--ink)]">{qrConfig.receiverId}</strong>
-                      {qrConfig.billPayment?.ref1 && (
-                        <span> (Ref 1: <code className="font-mono">{qrConfig.billPayment.ref1}</code>)</span>
-                      )}
                     </p>
                   </div>
                   <button
@@ -680,7 +678,7 @@ export function AdminPage() {
                     type="text"
                     value={qrRawInput}
                     onChange={(e) => setQrRawInput(e.target.value)}
-                    placeholder="วางโค้ด QR ร้านค้า (เช่น 000201...) หรือกรอก Biller ID / เบอร์..."
+                    placeholder="วาง QR ไทยเพื่ออ่านรหัสบัญชี หรือกรอกเบอร์ PromptPay..."
                     className="pixel-input flex-1 min-h-[40px] px-2.5 text-xs font-mono"
                   />
                   <button
@@ -690,32 +688,36 @@ export function AdminPage() {
                       if (!text) return;
                       const extracted = extractMerchantQrTemplate(text);
                       if (extracted) {
+                        if (extracted.type !== 'promptpay') {
+                          setQrScanNotice('นำเข้าได้เฉพาะ QR PromptPay (Tag 29); กรุณากรอกเบอร์/ID ผู้รับที่ถูกต้อง');
+                          return;
+                        }
+                        const receiverId = normalizePromptPayReceiverId(extracted.billerId);
+                        if (!receiverId) {
+                          setQrScanNotice('รหัสผู้รับใน QR นี้ไม่ใช่เบอร์/ID PromptPay ที่รองรับ');
+                          return;
+                        }
                         const newConfig: PromptPayConfig = {
-                          receiverId: extracted.billerId,
-                          rawTemplate: extracted.rawPayload,
-                          billPayment: extracted.type === 'bill_payment' ? {
-                            billerId: extracted.billerId,
-                            ref1: extracted.ref1 || extracted.billerId,
-                            ref2: extracted.ref2,
-                            terminalId: extracted.terminalId,
-                          } : undefined,
+                          receiverId,
                         };
                         saveQrConfig(newConfig);
                         setQrConfig(newConfig);
                         setQrRawInput('');
-                        const typeLabel = extracted.type === 'bill_payment' ? 'Bill Payment (Tag 30)' : 'PromptPay (Tag 29)';
-                        setQrScanNotice(`ถอดรหัสสำเร็จ! [${typeLabel}] บัญชี/Biller: ${extracted.billerId}${extracted.ref1 ? ` (Ref 1: ${extracted.ref1})` : ''} - บันทึกเทมเพลตต้นฉบับแล้ว`);
+                        setQrScanNotice(`อ่าน PromptPay Tag 29 แล้ว: ${receiverId}`);
                       } else {
                         // Treat as manual ID
-                        const cleanId = text.replace(/\D/g, '');
+                        const receiverId = normalizePromptPayReceiverId(text);
+                        if (!receiverId) {
+                          setQrScanNotice('กรุณากรอกเบอร์ PromptPay 10 หลัก, เลขประจำตัว 13 หลัก หรือ e-Wallet ID 15 หลัก');
+                          return;
+                        }
                         const newConfig: PromptPayConfig = {
-                          receiverId: cleanId || text,
-                          billPayment: cleanId.length === 15 ? { billerId: cleanId, ref1: cleanId } : undefined,
+                          receiverId,
                         };
                         saveQrConfig(newConfig);
                         setQrConfig(newConfig);
                         setQrRawInput('');
-                        setQrScanNotice(`บันทึกบัญชีรับโอน: ${newConfig.receiverId} เรียบร้อยแล้ว`);
+                        setQrScanNotice(`บันทึกรหัสผู้รับ PromptPay: ${receiverId} เรียบร้อยแล้ว`);
                       }
                     }}
                     className="pixel-btn min-h-[40px] px-3 bg-[#72EFDD] text-[#231942] text-xs font-bold shrink-0"
@@ -753,21 +755,22 @@ export function AdminPage() {
                           URL.revokeObjectURL(objectUrl);
                           if (qrCode?.data) {
                             const extracted = extractMerchantQrTemplate(qrCode.data);
-                            if (extracted) {
+                            if (extracted?.type === 'promptpay') {
+                              const receiverId = normalizePromptPayReceiverId(extracted.billerId);
+                              if (!receiverId) {
+                                setQrScanNotice('รหัสผู้รับใน QR นี้ไม่ใช่เบอร์/ID PromptPay ที่รองรับ');
+                                return;
+                              }
                               const newConfig: PromptPayConfig = {
-                                receiverId: extracted.billerId,
-                                rawTemplate: extracted.rawPayload,
-                                billPayment: extracted.type === 'bill_payment' ? {
-                                  billerId: extracted.billerId,
-                                  ref1: extracted.ref1 || extracted.billerId,
-                                  ref2: extracted.ref2,
-                                  terminalId: extracted.terminalId,
-                                } : undefined,
+                                receiverId,
                               };
                               saveQrConfig(newConfig);
                               setQrConfig(newConfig);
-                              const typeLabel = extracted.type === 'bill_payment' ? 'Bill Payment (Tag 30)' : 'PromptPay (Tag 29)';
-                              setQrScanNotice(`อ่านจากรูปสำเร็จ! [${typeLabel}] บัญชี/Biller: ${extracted.billerId}${extracted.ref1 ? ` (Ref 1: ${extracted.ref1})` : ''} - บันทึกเทมเพลตต้นฉบับแล้ว`);
+                              setQrScanNotice(`อ่าน PromptPay Tag 29 จากรูปแล้ว: ${receiverId}`);
+                            } else if (extracted?.type === 'bill_payment') {
+                              setQrScanNotice('QR นี้เป็น Bill Payment (Tag 30); นำเข้าได้เฉพาะ PromptPay receiver (Tag 29)');
+                            } else if (extracted) {
+                              setQrScanNotice('QR นี้ไม่มีรหัส PromptPay receiver ที่รองรับ');
                             } else {
                               setQrScanNotice(`พบ QR แต่ไม่ใช่ฟอร์แมต Thai QR (ข้อมูล: ${qrCode.data.slice(0, 30)}...)`);
                             }

@@ -12,11 +12,7 @@ export interface BillPaymentConfig {
 
 export interface PromptPayConfig {
   receiverId: string;
-  /**
-   * If a full original EMVCo QR code string (000201...) was pasted or uploaded from a merchant image,
-   * we store the raw template. Dynamic amount QRs will reuse this exact merchant template
-   * preserving all merchant sub-tags (Tag 29 or Tag 30, Tag 58, Tag 59, Tag 60, Tag 62, etc.).
-   */
+  /** Legacy imported template retained for existing saved configurations. */
   rawTemplate?: string;
   billPayment?: BillPaymentConfig;
 }
@@ -296,6 +292,15 @@ export function isBillPaymentId(id: string): boolean {
   return digits.length === 15 && digits.startsWith('004');
 }
 
+export function normalizePromptPayReceiverId(id: string): string | null {
+  const digits = id.replace(/\D/g, '');
+  if (digits.length === 10 && digits.startsWith('0')) return digits;
+  if (digits.length === 11 && digits.startsWith('66')) return `0${digits.slice(2)}`;
+  if (digits.length === 13 && digits.startsWith('0066')) return `0${digits.slice(4)}`;
+  if (digits.length === 13 || digits.length === 15) return digits;
+  return null;
+}
+
 /**
  * Returns the currently active PromptPay / Bill Payment configuration.
  * Checked in order: localStorage override -> env variable -> default.
@@ -313,17 +318,6 @@ export function getSavedQrConfig(): PromptPayConfig {
 
   const envId = (import.meta.env.VITE_PROMPTPAY_ID as string | undefined)?.trim();
   const receiverId = envId || '004999198953464';
-
-  if (isBillPaymentId(receiverId)) {
-    return {
-      receiverId,
-      billPayment: {
-        billerId: receiverId,
-        ref1: '004999198953464',
-      },
-    };
-  }
-
   return { receiverId };
 }
 
@@ -348,35 +342,27 @@ export function getConfiguredPromptPayId(): string {
 }
 
 /**
- * Builds the appropriate EMVCo QR code string:
- * 1. If an exact rawTemplate exists from an uploaded/pasted official QR, injects the amount and recalculates CRC16.
- * 2. Else if 15-digit Biller ID (Tag 30 Bill Payment), generates Tag 30 payload.
- * 3. Otherwise (mobile 10 digits or national ID 13 digits), uses Tag 29 via promptpay-qr.
+ * Builds a personal PromptPay QR (Tag 29) for the configured receiver.
+ * Merchant templates and bill-payment metadata are intentionally not reused.
  */
 export function buildPromptPayPayload(
   targetId: string,
   amountThb: number,
-  options?: { ref1?: string; ref2?: string; terminalId?: string },
 ): string {
   const config = getSavedQrConfig();
-
-  // 1. If an exact merchant template was captured from the official bank QR image, reuse it!
-  if (config.rawTemplate && isThaiQrPayload(config.rawTemplate)) {
-    return applyAmountToTemplate(config.rawTemplate, amountThb);
+  const configuredTarget = targetId || config.receiverId;
+  if (targetId === config.receiverId && config.rawTemplate) {
+    const importedQr = extractMerchantQrTemplate(config.rawTemplate);
+    if (importedQr?.type === 'bill_payment') {
+      throw new Error('ค่าที่บันทึกเป็น Bill Payment (Tag 30); กรุณาตั้งค่า PromptPay receiver (Tag 29)');
+    }
   }
 
-  const receiverId = targetId || config.receiverId;
-
-  // 2. If 15-digit Biller ID
-  if (isBillPaymentId(receiverId)) {
-    return buildBillPaymentPayload(receiverId, amountThb, {
-      ref1: options?.ref1 ?? config.billPayment?.ref1,
-      ref2: options?.ref2 ?? config.billPayment?.ref2,
-      terminalId: options?.terminalId ?? config.billPayment?.terminalId,
-    });
+  const receiverId = normalizePromptPayReceiverId(configuredTarget);
+  if (!receiverId) {
+    throw new Error('กรุณาตั้งค่าเบอร์ PromptPay 10 หลัก, เลขประจำตัว 13 หลัก หรือ e-Wallet ID 15 หลัก');
   }
 
-  // 3. Personal PromptPay (Tag 29)
   return generatePayload(receiverId, { amount: amountThb });
 }
 
@@ -384,9 +370,8 @@ export async function renderPromptPayQrToCanvas(
   canvas: HTMLCanvasElement,
   promptpayId: string,
   amountThb: number,
-  options?: { ref1?: string; ref2?: string; terminalId?: string },
 ): Promise<string> {
-  const payload = buildPromptPayPayload(promptpayId, amountThb, options);
+  const payload = buildPromptPayPayload(promptpayId, amountThb);
   await QRCode.toCanvas(canvas, payload, {
     width: 220,
     margin: 2,

@@ -71,7 +71,11 @@ export function VoteModal({ band, onClose, onVoteCompleted }: VoteModalProps) {
         await renderPromptPayQrToCanvas(qrCanvasRef.current, promptpayId, amountThb);
         if (!cancelled) setRenderedQrKey(qrKey);
       }
-      catch { if (!cancelled) setQrError('ไม่สามารถสร้าง QR PromptPay ได้'); }
+      catch (err) {
+        if (!cancelled) {
+          setQrError(err instanceof Error ? err.message : 'ไม่สามารถสร้าง QR PromptPay ได้');
+        }
+      }
     }
     void gen();
     return () => { cancelled = true; };

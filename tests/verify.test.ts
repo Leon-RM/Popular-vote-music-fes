@@ -15,10 +15,12 @@ import { isRecipientMatchConfirmed, parseThaiSlipQrString } from '../src/lib/sli
 import {
   applyAmountToTemplate,
   buildBillPaymentPayload,
+  buildPromptPayPayload,
   crc16Ccitt,
   extractMerchantQrTemplate,
   isBillPaymentId,
   isThaiQrPayload,
+  normalizePromptPayReceiverId,
 } from '../src/lib/promptpay.ts';
 
 function buildItmxSlipQr(bankCode: string, transRef: string, amount?: string): string {
@@ -90,6 +92,44 @@ test('buildBillPaymentPayload builds valid Tag 30 Thai QR Bill Payment payload w
   assert.equal(extracted?.billerId, '004999198953464');
   assert.equal(extracted?.ref1, '004999198953464');
   assert.equal(extracted?.type, 'bill_payment');
+});
+
+test('buildPromptPayPayload always generates Tag 29 instead of reusing a saved Tag 30 template', () => {
+  const tag30Template = buildBillPaymentPayload('004999198953464', 25);
+  const localStorageDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: { getItem: () => JSON.stringify({ receiverId: '004999198953464', rawTemplate: tag30Template }) },
+  });
+
+  try {
+    const payload = buildPromptPayPayload('0812345678', 25);
+    assert.match(payload, /A000000677010111/);
+    assert.doesNotMatch(payload, /A000000677010112/);
+    assert.match(payload, /540525\.00/);
+    assert.throws(() => buildPromptPayPayload('004999198953464', 25), /Bill Payment \(Tag 30\)/);
+
+    for (const receiverId of ['0812345678', '1234567890123', '123456789012345']) {
+      const receiverPayload = buildPromptPayPayload(receiverId, 25);
+      assert.match(receiverPayload, /A000000677010111/);
+      assert.doesNotMatch(receiverPayload, /A000000677010112/);
+    }
+  } finally {
+    if (localStorageDescriptor) {
+      Object.defineProperty(globalThis, 'localStorage', localStorageDescriptor);
+    } else {
+      Reflect.deleteProperty(globalThis, 'localStorage');
+    }
+  }
+});
+
+test('normalizePromptPayReceiverId keeps supported phone, national ID, and e-Wallet forms', () => {
+  assert.equal(normalizePromptPayReceiverId('081-234-5678'), '0812345678');
+  assert.equal(normalizePromptPayReceiverId('+66 81 234 5678'), '0812345678');
+  assert.equal(normalizePromptPayReceiverId('0066812345678'), '0812345678');
+  assert.equal(normalizePromptPayReceiverId('1234567890123'), '1234567890123');
+  assert.equal(normalizePromptPayReceiverId('123456789012345'), '123456789012345');
+  assert.equal(normalizePromptPayReceiverId('12345'), null);
 });
 
 test('extractMerchantQrTemplate accepts Tag 29 PromptPay QR (00020101021129390016A000000677...) and injects amount', () => {
