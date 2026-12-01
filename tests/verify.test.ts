@@ -23,10 +23,15 @@ import {
   normalizePromptPayReceiverId,
 } from '../src/lib/promptpay.ts';
 
-function buildItmxSlipQr(bankCode: string, transRef: string, amount?: string): string {
+function buildItmxSlipQr(
+  bankCode: string,
+  transRef: string,
+  amount?: string,
+  version = '000001',
+): string {
   const tlv = (tag: string, val: string) =>
     `${tag}${String(val.length).padStart(2, '0')}${val}`;
-  const nested00 = tlv('00', '000001') + tlv('01', bankCode) + tlv('02', transRef);
+  const nested00 = tlv('00', version) + tlv('01', bankCode) + tlv('02', transRef);
   let full = tlv('00', nested00) + tlv('51', 'TH');
   if (amount) {
     full += tlv('54', amount);
@@ -165,6 +170,12 @@ test('parseThaiSlipPayload extracts amount when Tag 54 is present', () => {
 test('parseThaiSlipPayload flags unreadable or empty payloads', () => {
   assert.equal(parseThaiSlipPayload('').isValidSlipQr, false);
   assert.equal(parseThaiSlipPayload('not-a-valid-qr').isValidSlipQr, false);
+  assert.equal(parseThaiSlipPayload('https://quickshare.example/qr').isValidSlipQr, false);
+  assert.equal(parseThaiSlipPayload('000201010211520400005802TH').isValidSlipQr, false);
+  const unsupportedSlipVersion = buildItmxSlipQr('014', 'REF123456', undefined, '000002');
+  assert.equal(parseThaiSlipPayload(unsupportedSlipVersion).isValidSlipQr, false);
+  assert.equal(parseThaiSlipQrString(unsupportedSlipVersion).qrDecoded, false);
+  assert.equal(parseThaiSlipPayload(buildItmxSlipQr('x14', 'REF123456')).isValidSlipQr, false);
   assert.equal(parseThaiSlipQrString('not-a-valid-qr').reason, 'not_tlv');
 });
 

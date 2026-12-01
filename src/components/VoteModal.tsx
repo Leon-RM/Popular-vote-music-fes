@@ -122,9 +122,9 @@ export function VoteModal({ band, onClose, onVoteCompleted }: VoteModalProps) {
     if (scanId !== slipScanIdRef.current) return;
     setDecodedSlip(decoded);
 
-    // A receive-money QR is not proof of an outgoing transfer. Reject it before OCR or submission.
-    if (decoded.isPromptPayPaymentQr) {
-      setSlipError('คิวอาร์รับเงินไม่ใช่สลิปโอนเงิน');
+    // Only a parsed transfer-slip QR may proceed to OCR or submission.
+    if (!decoded.qrDecoded || decoded.transRef.length < 6 || !decoded.rawPayload) {
+      setSlipError('กรุณาอัปโหลดสลิปโอนเงินที่มีคิวอาร์สลิป PromptPay ที่ถูกต้องเท่านั้น');
       return;
     }
 
@@ -152,6 +152,9 @@ export function VoteModal({ band, onClose, onVoteCompleted }: VoteModalProps) {
 
   const canSubmit =
     Boolean(slipFile) &&
+    decodedSlip?.qrDecoded === true &&
+    decodedSlip.transRef.length >= 6 &&
+    Boolean(decodedSlip.rawPayload) &&
     !decodingSlip &&
     !runningOcr &&
     !submitting &&
@@ -172,7 +175,6 @@ export function VoteModal({ band, onClose, onVoteCompleted }: VoteModalProps) {
           amountThb,
           transRef: decodedSlip?.transRef ?? '',
           rawPayload: decodedSlip?.rawPayload ?? '',
-          qrDecoded: decodedSlip?.qrDecoded === true,
           ocrMatchPct: ocrResult?.ocrMatchPct ?? 0,
           ocrDetectedAmount: ocrResult?.ocrDetectedAmount ?? null,
           ocrFailed: ocrResult?.ocrFailed ?? false,

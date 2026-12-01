@@ -17,7 +17,6 @@ interface VoteRequestBody {
   amountThb?: unknown;
   transRef?: unknown;
   rawPayload?: unknown;
-  qrDecoded?: unknown;
   ocrMatchPct?: unknown;
   ocrDetectedAmount?: unknown;
   ocrFailed?: unknown;
@@ -38,7 +37,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const amountThb = typeof body.amountThb === 'number' ? body.amountThb : Number(body.amountThb);
     const clientTransRef = typeof body.transRef === 'string' ? body.transRef.trim() : '';
     const rawPayload = typeof body.rawPayload === 'string' ? body.rawPayload.trim() : '';
-    const qrDecoded = body.qrDecoded === true;
 
     // --- Sanitize OCR inputs ---
     const ocrMatchPct =
@@ -113,50 +111,20 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     // 3. Server-side TLV re-parse — derive TransRef independently of the client
     const parsed = parseThaiSlipPayload(rawPayload);
     const serverTransRef = parsed.isValidSlipQr && parsed.transRef ? parsed.transRef : '';
-    const finalTransRef = serverTransRef || clientTransRef;
-
-    // 4. Receive-money QR is not a transfer slip — reject without creating a vote or review entry
-    const isPromptPayQr = parsed.isPromptPayPaymentQr;
-    if (isPromptPayQr) {
+    if (parsed.isPromptPayPaymentQr) {
       return res.status(400).json({
-        error: 'คิวอาร์รับเงินไม่ใช่สลิปโอนเงิน',
+        error: 'คิวอาร์รับเงินไม่ใช่สลิปโอนเงิน กรุณาอัปโหลดสลิปที่มีคิวอาร์สลิป PromptPay ที่ถูกต้องเท่านั้น',
+      });
+    }
+    if (!parsed.isValidSlipQr || !serverTransRef) {
+      return res.status(400).json({
+        error: 'กรุณาอัปโหลดสลิปโอนเงินที่มีคิวอาร์สลิป PromptPay ที่ถูกต้องเท่านั้น',
       });
     }
 
-    // 5. Unreadable QR (no server ref and no QR at all) → flagged for review
-    if (!qrDecoded && !finalTransRef) {
-      const fallbackRef = `FLAGGED-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
-      const payloadToStore = rawPayload || 'UNREADABLE_QR:NONE';
+    const finalTransRef = serverTransRef;
 
-      const { error: insertFlagErr } = await supabase.from('votes').insert({
-        event_id: targetEventId,
-        band_id: bandId,
-        roses,
-        amount_thb: expectedAmount,
-        trans_ref: fallbackRef,
-        raw_payload: payloadToStore.slice(0, 1000),
-        status: 'flagged',
-        ocr_match_pct: ocrMatchPct,
-        ocr_detected_amount: ocrDetectedAmount,
-        review_reason: 'no_qr',
-      });
-
-      if (insertFlagErr) {
-        console.error('Insert flagged vote error:', insertFlagErr);
-        return res.status(500).json({ error: 'ไม่สามารถบันทึกรายการตรวจสอบได้ กรุณาลองใหม่' });
-      }
-
-      return res.status(202).json({
-        status: 'flagged',
-        bandId,
-        bandName: band.name,
-        roses,
-        amountThb: expectedAmount,
-        message: 'ระบบไม่สามารถอ่าน QR จากสลิปได้ชัดเจน รายการของคุณถูกส่งให้ทีมงานตรวจสอบแล้ว',
-      });
-    }
-
-    // 6. Duplicate trans_ref check BEFORE insert (409 takes priority over 400)
+    // 4. Duplicate trans_ref check BEFORE insert (409 takes priority over 400)
     const { count, error: dupErr } = await supabase
       .from('votes')
       .select('id', { count: 'exact', head: true })
@@ -171,7 +139,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return res.status(409).json({ error: 'สลิปนี้ถูกใช้งานไปแล้ว' });
     }
 
-    // 7. Server-side decision (client ocrReason is never used here — diagnostic only)
+    // 5. Server-side decision (client ocrReason is never used here — diagnostic only)
     if (clientOcrReason) {
       console.log('[vote] client ocrReason (diagnostic):', clientOcrReason);
     }

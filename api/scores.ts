@@ -13,7 +13,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   // Vercel Hobby CDN caching: fast edge responses + near-zero Fluid Active CPU
-  res.setHeader('Cache-Control', 'public, s-maxage=2, stale-while-revalidate=4');
+  res.setHeader('Cache-Control', 'public, s-maxage=2, stale-while-revalidate=5');
 
   try {
     const supabase = getSupabaseAdmin();

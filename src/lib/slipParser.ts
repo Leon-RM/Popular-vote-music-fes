@@ -36,6 +36,8 @@ interface TlvTag {
   value: string;
 }
 
+const QR_SCAN_TIMEOUT_MS = 10_000;
+
 export function parseTlv(input: string): TlvTag[] | null {
   if (!input || input.length < 4) return null;
   const tags: TlvTag[] = [];
@@ -103,6 +105,7 @@ export function parseThaiSlipQrString(rawPayload: string): DecodedSlipResult {
   const nestedTags = parseTlv(tag00);
   if (nestedTags) {
     const nestedMap = new Map(nestedTags.map((t) => [t.tag, t.value]));
+    const slipVersion = nestedMap.get('00') ?? '';
     const transRef = nestedMap.get('02')?.trim() ?? '';
     const bankCode = nestedMap.get('01')?.trim() ?? null;
     const rawAmount = tagMap.get('54');
@@ -110,7 +113,7 @@ export function parseThaiSlipQrString(rawPayload: string): DecodedSlipResult {
     const decodedAmount =
       Number.isFinite(parsedAmount) && parsedAmount > 0 ? parsedAmount : null;
 
-    if (transRef.length >= 6) {
+    if (slipVersion === '000001' && /^\d{3}$/.test(bankCode ?? '') && transRef.length >= 6) {
       return {
         qrDecoded: true,
         transRef,
@@ -134,15 +137,24 @@ export function parseThaiSlipQrString(rawPayload: string): DecodedSlipResult {
   };
 }
 
-function loadImageFromFile(file: File): Promise<HTMLImageElement> {
+function loadImageFromFile(file: File, timeoutMs?: number): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const objectUrl = URL.createObjectURL(file);
     const img = new Image();
+    const timeout =
+      timeoutMs === undefined
+        ? undefined
+        : window.setTimeout(() => {
+            URL.revokeObjectURL(objectUrl);
+            reject(new Error('QR_SCAN_TIMEOUT'));
+          }, timeoutMs);
     img.onload = () => {
+      if (timeout !== undefined) window.clearTimeout(timeout);
       URL.revokeObjectURL(objectUrl);
       resolve(img);
     };
     img.onerror = () => {
+      if (timeout !== undefined) window.clearTimeout(timeout);
       URL.revokeObjectURL(objectUrl);
       reject(new Error('ไม่สามารถอ่านไฟล์รูปภาพได้'));
     };
@@ -155,10 +167,28 @@ function loadImageFromFile(file: File): Promise<HTMLImageElement> {
  * so mobile browsers decode quickly without UI lag.
  */
 export async function decodeSlipImageFile(file: File): Promise<DecodedSlipResult> {
-  const [{ default: jsQR }, img] = await Promise.all([
-    import('jsqr'),
-    loadImageFromFile(file),
-  ]);
+  const deadline = Date.now() + QR_SCAN_TIMEOUT_MS;
+  let timeoutId: number | undefined;
+  const timedOut = new Promise<never>((_, reject) => {
+    timeoutId = window.setTimeout(() => reject(new Error('QR_SCAN_TIMEOUT')), QR_SCAN_TIMEOUT_MS);
+  });
+  let jsQR: (typeof import('jsqr'))['default'];
+  let img: HTMLImageElement;
+  try {
+    const [qrModule, loadedImage] = await Promise.race([
+      Promise.all([import('jsqr'), loadImageFromFile(file, QR_SCAN_TIMEOUT_MS)]),
+      timedOut,
+    ]);
+    jsQR = qrModule.default;
+    img = loadedImage;
+  } finally {
+    if (timeoutId !== undefined) window.clearTimeout(timeoutId);
+  }
+
+  const checkDeadline = () => {
+    if (Date.now() >= deadline) throw new Error('QR_SCAN_TIMEOUT');
+  };
+  checkDeadline();
 
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
@@ -181,6 +211,7 @@ export async function decodeSlipImageFile(file: File): Promise<DecodedSlipResult
     maxDim: number,
     rotation = 0,
   ): string | null => {
+    checkDeadline();
     const scale = Math.min(1, maxDim / Math.max(sw, sh));
     const sourceWidth = Math.max(1, Math.round(sw * scale));
     const sourceHeight = Math.max(1, Math.round(sh * scale));
@@ -208,6 +239,7 @@ export async function decodeSlipImageFile(file: File): Promise<DecodedSlipResult
     ctx.restore();
     const imageData = ctx.getImageData(0, 0, w, h);
     const code = jsQR(imageData.data, w, h, { inversionAttempts: 'attemptBoth' });
+    checkDeadline();
     return code?.data ?? null;
   };
 

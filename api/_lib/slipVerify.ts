@@ -88,6 +88,7 @@ export function parseThaiSlipPayload(rawPayload: string | null | undefined): Par
   const nestedTags = parseTlv(tag00);
   if (nestedTags) {
     const nestedMap = new Map(nestedTags.map((item) => [item.tag, item.value]));
+    const slipVersion = nestedMap.get('00') ?? '';
     const transRef = nestedMap.get('02')?.trim() ?? '';
     const bankCode = nestedMap.get('01')?.trim() ?? null;
 
@@ -100,7 +101,7 @@ export function parseThaiSlipPayload(rawPayload: string | null | undefined): Par
       }
     }
 
-    if (transRef.length >= 6) {
+    if (slipVersion === '000001' && /^\d{3}$/.test(bankCode ?? '') && transRef.length >= 6) {
       return {
         isValidSlipQr: true,
         isPromptPayPaymentQr: false,

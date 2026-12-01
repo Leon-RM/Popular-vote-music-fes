@@ -54,9 +54,28 @@ export function StagePage() {
 
   useEffect(() => {
     if (!unlocked) return;
-    void fetch_();
-    const t = window.setInterval(() => void fetch_(), 2500);
-    return () => clearInterval(t);
+    let timer: number | undefined;
+    const startPolling = () => {
+      if (document.hidden || timer !== undefined) return;
+      void fetch_();
+      timer = window.setInterval(() => void fetch_(), 4000);
+    };
+    const stopPolling = () => {
+      if (timer === undefined) return;
+      window.clearInterval(timer);
+      timer = undefined;
+    };
+    const onVisibilityChange = () => {
+      if (document.hidden) stopPolling();
+      else startPolling();
+    };
+
+    startPolling();
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      stopPolling();
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
   }, [unlocked, fetch_]);
 
   useEffect(() => {
