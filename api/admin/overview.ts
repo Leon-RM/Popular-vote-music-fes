@@ -31,19 +31,35 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     const supabase = getSupabaseAdmin();
 
+    const targetEventPromise = requestedEventId !== null
+      ? async () => {
+          const { data, error } = await supabase
+            .from('event_settings')
+            .select('id, event_title, status, opens_at, closes_at, is_archived, archived_at, updated_at')
+            .eq('id', requestedEventId)
+            .maybeSingle();
+          return { data: data as EventSettingsRow | null, error };
+        }
+      : () => getActiveEventSettings(supabase);
+    const archivedEventsPromise = supabase
+      .from('event_settings')
+      .select('id, event_title, status, archived_at, updated_at')
+      .eq('is_archived', true)
+      .order('id', { ascending: false });
+
+    const [targetEventRes, archivedRes] = await Promise.all([
+      targetEventPromise(),
+      archivedEventsPromise,
+    ]);
+
     let targetEvent: EventSettingsRow | null = null;
     if (requestedEventId !== null) {
-      const { data, error } = await supabase
-        .from('event_settings')
-        .select('id, event_title, status, opens_at, closes_at, is_archived, archived_at, updated_at')
-        .eq('id', requestedEventId)
-        .maybeSingle();
-      if (error) {
-        return res.status(500).json({ error: `ไม่สามารถโหลดข้อมูลกิจกรรมได้ (${error.message})` });
+      if (targetEventRes.error) {
+        return res.status(500).json({ error: `ไม่สามารถโหลดข้อมูลกิจกรรมได้ (${targetEventRes.error.message})` });
       }
-      targetEvent = data as EventSettingsRow | null;
+      targetEvent = targetEventRes.data;
     } else {
-      const activeRes = await getActiveEventSettings(supabase);
+      const activeRes = targetEventRes;
       if (activeRes.error) {
         const anyError = activeRes.error;
         if (
@@ -63,22 +79,18 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       targetEvent = activeRes.data;
     }
 
-    // Fetch archived events list
-    let archivedEventsList: EventSettingsRow[] = [];
-    const archivedRes = await supabase
-      .from('event_settings')
-      .select('id, event_title, status, opens_at, closes_at, is_archived, archived_at, updated_at')
-      .eq('is_archived', true)
-      .order('id', { ascending: false });
+    let archivedEventsList: Array<
+      Pick<EventSettingsRow, 'id' | 'event_title' | 'status' | 'archived_at' | 'updated_at'>
+    > = [];
     if (!archivedRes.error && archivedRes.data) {
-      archivedEventsList = archivedRes.data as EventSettingsRow[];
+      archivedEventsList = archivedRes.data;
     }
 
     const activeEventId = targetEvent?.id ?? null;
 
     let bandsQuery = supabase
       .from('bands')
-      .select('id, event_id, name, tagline, image_url, sort_order, is_active, total_roses, created_at')
+      .select('id, name, tagline, image_url, sort_order, is_active, total_roses, created_at')
       .order('sort_order', { ascending: true })
       .order('name', { ascending: true });
     if (activeEventId !== null) {
@@ -88,7 +100,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     let votesQuery = supabase
       .from('votes')
       .select(
-        'id, event_id, band_id, roses, amount_thb, trans_ref, raw_payload, status, ocr_match_pct, ocr_detected_amount, review_reason, created_at',
+        'id, band_id, roses, amount_thb, trans_ref, status, ocr_match_pct, ocr_detected_amount, review_reason, created_at',
       )
       .order('created_at', { ascending: false })
       .limit(limit);

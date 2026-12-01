@@ -53,7 +53,7 @@ export interface VoteRecord {
   roses: number;
   amount_thb: number;
   trans_ref: string;
-  raw_payload: string | null;
+  raw_payload?: string | null;
   status: VoteStatus;
   created_at: string;
   ocr_match_pct: number | null;

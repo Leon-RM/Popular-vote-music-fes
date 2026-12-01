@@ -148,7 +148,15 @@ export function AdminPage() {
   const [loading, setLoading] = useState(false);
   const [processingVoteIds, setProcessingVoteIds] = useState<Set<string>>(() => new Set());
   const [pendingActions, setPendingActions] = useState<Set<string>>(() => new Set());
+  const pendingActionsRef = useRef(new Set<string>());
   const processingVoteIdsRef = useRef(new Set<string>());
+  const inFlightMutationCountRef = useRef(0);
+  const deferredOverviewRef = useRef<{
+    code: string;
+    filter: 'all' | VoteStatus;
+    eventId: number | null;
+  } | null>(null);
+  const overviewRequestIdRef = useRef(0);
   const [banner, setBanner] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
   // Event form state
@@ -179,7 +187,8 @@ export function AdminPage() {
   const [confirmArchive, setConfirmArchive] = useState(false);
 
   const runPendingAction = async (key: string, action: () => Promise<void>) => {
-    if (pendingActions.has(key)) return;
+    if (pendingActionsRef.current.has(key)) return;
+    pendingActionsRef.current.add(key);
     setPendingActions((current) => new Set(current).add(key));
     try {
       await action();
@@ -189,6 +198,7 @@ export function AdminPage() {
         text: error instanceof Error ? error.message : 'เกิดข้อผิดพลาดในการดำเนินการ',
       });
     } finally {
+      pendingActionsRef.current.delete(key);
       setPendingActions((current) => {
         const next = new Set(current);
         next.delete(key);
@@ -199,6 +209,13 @@ export function AdminPage() {
 
   const fetchOverview = useCallback(
     async (code: string, filter: 'all' | VoteStatus, eventId: number | null = viewingEventId) => {
+      if (inFlightMutationCountRef.current > 0) {
+        deferredOverviewRef.current = { code, filter, eventId };
+        setLoading(true);
+        return true;
+      }
+
+      const requestId = ++overviewRequestIdRef.current;
       setLoading(true);
       try {
         const qs = new URLSearchParams({ status: filter });
@@ -225,6 +242,11 @@ export function AdminPage() {
           throw new Error(errMsg);
         }
         const json = (await res.json()) as AdminOverviewResponse;
+        if (requestId !== overviewRequestIdRef.current) return true;
+        if (inFlightMutationCountRef.current > 0) {
+          deferredOverviewRef.current = { code, filter, eventId };
+          return true;
+        }
         setOverview(json);
         if (json.event) {
           setEventTitleInput(json.event.event_title);
@@ -240,11 +262,22 @@ export function AdminPage() {
         setBanner({ kind: 'err', text: msg });
         return false;
       } finally {
-        setLoading(false);
+        if (requestId === overviewRequestIdRef.current && inFlightMutationCountRef.current === 0) {
+          setLoading(false);
+        }
       }
     },
     [cashBandId, viewingEventId],
   );
+
+  const finishMutation = () => {
+    inFlightMutationCountRef.current -= 1;
+    if (inFlightMutationCountRef.current === 0 && deferredOverviewRef.current) {
+      const pending = deferredOverviewRef.current;
+      deferredOverviewRef.current = null;
+      void fetchOverview(pending.code, pending.filter, pending.eventId);
+    }
+  };
 
   useEffect(() => {
     if (passcode) {
@@ -354,33 +387,51 @@ export function AdminPage() {
     if (!vote || processingVoteIdsRef.current.has(voteId)) return;
     const previousStatus = vote.status;
     const nextStatus: VoteStatus = action === 'approve' ? 'verified' : 'rejected';
-    const applyStatus = (from: VoteStatus, to: VoteStatus) => {
+    const applyStatus = (to: VoteStatus, rollback = false) => {
       setOverview((current) => {
         if (!current) return current;
-        const votes = current.votes.map((item) => item.id === voteId ? { ...item, status: to } : item);
+        const existing = current.votes.find((item) => item.id === voteId);
+        const from = existing?.status ?? (rollback ? nextStatus : previousStatus);
+        const votes = current.votes.filter((item) => item.id !== voteId);
+        if (rollback) {
+          if (statusFilter === 'all' || statusFilter === previousStatus) {
+            votes.push(vote);
+            votes.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+          }
+        } else if (statusFilter === 'all' || statusFilter === to) {
+          votes.push(existing ? { ...existing, status: to } : { ...vote, status: to });
+          votes.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+        }
         const summary = { ...current.summary };
         const adjustCount = (status: VoteStatus, amount: number) => {
           if (status === 'verified') summary.verifiedCount += amount;
           else if (status === 'flagged') summary.flaggedCount += amount;
           else summary.rejectedCount += amount;
         };
-        adjustCount(from, -1);
-        adjustCount(to, 1);
+        if (from !== to) {
+          adjustCount(from, -1);
+          adjustCount(to, 1);
+        }
         if (from === 'verified') {
-          summary.verifiedRoses -= vote.roses;
-          summary.verifiedThb -= vote.amount_thb;
+          if (from !== to) {
+            summary.verifiedRoses -= vote.roses;
+            summary.verifiedThb -= vote.amount_thb;
+          }
         }
         if (to === 'verified') {
-          summary.verifiedRoses += vote.roses;
-          summary.verifiedThb += vote.amount_thb;
+          if (from !== to) {
+            summary.verifiedRoses += vote.roses;
+            summary.verifiedThb += vote.amount_thb;
+          }
         }
         return { ...current, votes, summary };
       });
     };
 
     processingVoteIdsRef.current.add(voteId);
+    inFlightMutationCountRef.current += 1;
     setProcessingVoteIds((current) => new Set(current).add(voteId));
-    applyStatus(previousStatus, nextStatus);
+    applyStatus(nextStatus);
     try {
       const res = await fetch('/api/admin/votes', {
         method: 'PATCH',
@@ -390,20 +441,25 @@ export function AdminPage() {
         },
         body: JSON.stringify({ voteId, action }),
       });
-      const data = (await res.json()) as { message?: string; error?: string };
+      const data = (await res.json()) as { message?: string; error?: string; vote?: VoteRecord };
       if (!res.ok) {
-        applyStatus(nextStatus, previousStatus);
+        applyStatus(previousStatus, true);
         setBanner({ kind: 'err', text: data.error || 'ดำเนินการไม่สำเร็จ' });
         return;
       }
-      if (statusFilter !== 'all' && nextStatus !== statusFilter) {
-        setOverview((current) => current
-          ? { ...current, votes: current.votes.filter((item) => item.id !== voteId) }
-          : current);
+      if (!data.vote) {
+        throw new Error('เซิร์ฟเวอร์ไม่ได้ส่งข้อมูลรายการที่อัปเดตกลับมา');
       }
+      const updatedVote = data.vote;
+      setOverview((current) => current
+        ? {
+            ...current,
+            votes: current.votes.map((item) => item.id === voteId ? updatedVote : item),
+          }
+        : current);
       setBanner({ kind: 'ok', text: data.message || 'อัปเดตรายการเรียบร้อยแล้ว' });
     } catch {
-      applyStatus(nextStatus, previousStatus);
+      applyStatus(previousStatus, true);
       setBanner({ kind: 'err', text: 'เกิดข้อผิดพลาดในการเชื่อมต่อ กรุณาลองใหม่' });
     } finally {
       processingVoteIdsRef.current.delete(voteId);
@@ -412,6 +468,7 @@ export function AdminPage() {
         next.delete(voteId);
         return next;
       });
+      finishMutation();
     }
   };
 
@@ -493,6 +550,12 @@ export function AdminPage() {
   };
 
   const handleDeleteBand = async (bandId: string) => {
+    const previousBand = overview?.bands.find((band) => band.id === bandId);
+    if (!previousBand) return;
+    inFlightMutationCountRef.current += 1;
+    setOverview((current) => current
+      ? { ...current, bands: current.bands.filter((band) => band.id !== bandId) }
+      : current);
     try {
       const res = await fetch(`/api/admin/bands?id=${encodeURIComponent(bandId)}`, {
         method: 'DELETE',
@@ -500,14 +563,25 @@ export function AdminPage() {
       });
       const data = (await res.json()) as { message?: string; error?: string };
       if (!res.ok) {
-        setBanner({ kind: 'err', text: data.error || 'ลบวงดนตรีไม่สำเร็จ' });
-        return;
+        throw new Error(data.error || 'ลบวงดนตรีไม่สำเร็จ');
       }
       setConfirmDeleteBandId(null);
       setBanner({ kind: 'ok', text: data.message || 'ลบวงดนตรีเรียบร้อยแล้ว' });
-      await fetchOverview(passcode, statusFilter);
-    } catch {
-      setBanner({ kind: 'err', text: 'เกิดข้อผิดพลาดในการลบวงดนตรี' });
+      void fetchOverview(passcode, statusFilter);
+    } catch (error) {
+      setOverview((current) => {
+        if (!current || current.bands.some((band) => band.id === bandId)) return current;
+        return {
+          ...current,
+          bands: [...current.bands, previousBand].sort((a, b) => a.sort_order - b.sort_order),
+        };
+      });
+      setBanner({
+        kind: 'err',
+        text: error instanceof Error ? error.message : 'เกิดข้อผิดพลาดในการลบวงดนตรี',
+      });
+    } finally {
+      finishMutation();
     }
   };
 
@@ -539,22 +613,51 @@ export function AdminPage() {
   };
 
   const handleUpdateBand = async (band: Partial<BandItem> & { id: string }) => {
-    const res = await fetch('/api/admin/bands', {
-      method: 'PATCH',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-admin-passcode': passcode,
-      },
-      body: JSON.stringify(band),
-    });
-    const data = (await res.json()) as { error?: string };
-    if (!res.ok) {
-      setBanner({ kind: 'err', text: data.error || 'อัปเดตข้อมูลวงไม่สำเร็จ' });
-      return;
+    const previousBand = overview?.bands.find((item) => item.id === band.id);
+    if (!previousBand) return;
+    inFlightMutationCountRef.current += 1;
+    const optimisticBand = { ...previousBand, ...band };
+    setOverview((current) => current
+      ? {
+          ...current,
+          bands: current.bands.map((item) => item.id === band.id ? optimisticBand : item),
+        }
+      : current);
+    try {
+      const res = await fetch('/api/admin/bands', {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-admin-passcode': passcode,
+        },
+        body: JSON.stringify(band),
+      });
+      const data = (await res.json()) as { error?: string; band?: BandItem };
+      if (!res.ok) throw new Error(data.error || 'อัปเดตข้อมูลวงไม่สำเร็จ');
+      if (!data.band) throw new Error('เซิร์ฟเวอร์ไม่ได้ส่งข้อมูลวงที่อัปเดตกลับมา');
+      const updatedBand = data.band;
+      setOverview((current) => current
+        ? {
+            ...current,
+            bands: current.bands.map((item) => item.id === band.id ? updatedBand : item),
+          }
+        : current);
+      setEditingBand(null);
+      setBanner({ kind: 'ok', text: 'อัปเดตข้อมูลวงดนตรีแล้ว' });
+    } catch (error) {
+      setOverview((current) => current
+        ? {
+            ...current,
+            bands: current.bands.map((item) => item.id === band.id ? previousBand : item),
+          }
+        : current);
+      setBanner({
+        kind: 'err',
+        text: error instanceof Error ? error.message : 'เกิดข้อผิดพลาดในการบันทึกข้อมูลวง',
+      });
+    } finally {
+      finishMutation();
     }
-    setEditingBand(null);
-    setBanner({ kind: 'ok', text: 'อัปเดตข้อมูลวงดนตรีแล้ว' });
-    await fetchOverview(passcode, statusFilter);
   };
 
   if (!passcode || !overview) {
@@ -631,7 +734,7 @@ export function AdminPage() {
             aria-busy={loading}
             className="pixel-btn min-h-[44px] px-3 bg-[var(--bg-card-alt)] text-xs font-bold flex items-center gap-1.5"
           >
-            <PixelRefreshIcon size={15} />
+            <PixelRefreshIcon size={15} className={loading ? 'animate-spin' : undefined} />
             <span>{loading ? 'กำลังรีเฟรช...' : 'รีเฟรช'}</span>
           </button>
           <ThemeToggle theme={theme} onToggle={toggleTheme} />
@@ -1010,7 +1113,14 @@ export function AdminPage() {
             <button
               key={tab.key}
               type="button"
-              onClick={() => setStatusFilter(tab.key)}
+              onClick={() => {
+                if (tab.key === statusFilter) {
+                  void fetchOverview(passcode, statusFilter);
+                  return;
+                }
+                setLoading(true);
+                setStatusFilter(tab.key);
+              }}
               className={`pixel-btn min-h-[44px] px-3 text-xs font-bold ${
                 statusFilter === tab.key
                   ? 'bg-[#FF8FAB] text-[#231942]'
