@@ -63,7 +63,7 @@ export function receiverNameMatchesExpected(name: string | null | undefined): bo
  * Decision rules (in priority order):
  * 1. Match scores 0–50 → rejected_no_match
  * 2. Scores 51–69, reference/amount conflicts, or amount uncertainty → flagged
- * 3. Scores 70–100 with a matching recipient, exact amount, and consistent reference → verified
+ * 3. Scores 70–100 with a matching recipient, sufficient amount, and consistent reference → verified
  *
  * A reference or amount conflict prevents automatic approval and enters review.
  */
@@ -104,9 +104,9 @@ export function decideVoteOutcome(input: VoteDecisionInput): VoteDecisionResult 
   } else if (ocrDetectedAmount === null) {
     outcome = 'flagged';
     reviewReason = 'amount_null';
-  } else if (Math.round(ocrDetectedAmount * 100) !== Math.round(expectedAmount * 100)) {
+  } else if (Math.round(ocrDetectedAmount * 100) < Math.round(expectedAmount * 100)) {
     outcome = 'flagged';
-    reviewReason = ocrDetectedAmount < expectedAmount ? 'amount_low' : 'amount_mismatch';
+    reviewReason = 'amount_low';
   } else if (ocrMatchPct < 70) {
     outcome = 'flagged';
     reviewReason = receiverNameMismatch ? 'recipient_mismatch' : 'partial_match';

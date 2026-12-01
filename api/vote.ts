@@ -39,6 +39,7 @@ function compactDiagnostic(value: unknown, maxLength: number): string {
 
 function formatReviewDiagnostics(input: {
   reason: string;
+  matchPct: number;
   expectedAmount: number;
   readAmount: number | null;
   ocrAmount: number | null;
@@ -56,6 +57,7 @@ function formatReviewDiagnostics(input: {
   const fields = [
     `ea=${input.expectedAmount.toFixed(2)}`,
     `ra=${input.readAmount === null ? '?' : input.readAmount.toFixed(2)}`,
+    `mp=${input.matchPct}`,
     `oa=${input.ocrAmount === null ? '?' : input.ocrAmount.toFixed(2)}`,
     `qa=${input.qrAmount === null ? '?' : input.qrAmount.toFixed(2)}`,
     `s=${input.amountSource}`,
@@ -69,7 +71,7 @@ function formatReviewDiagnostics(input: {
     `qp=${compactDiagnostic(input.qrProvider, 14) || '?'}`,
     `t=${compactDiagnostic(input.timestamp, 20) || '?'}`,
   ];
-  return `${input.reason}|${fields.join('|')}`.slice(0, 320);
+  return `${input.reason}|${fields.join('|')}`.slice(0, 480);
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
@@ -220,24 +222,23 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       clientTransRef,
       expectedAmount,
     });
-    const reviewReason = decision.outcome === 'flagged'
-      ? formatReviewDiagnostics({
-          reason: decision.reviewReason,
-          expectedAmount,
-          readAmount,
-          ocrAmount: ocrDetectedAmount,
-          qrAmount,
-          amountSource,
-          clientTransRef,
-          serverTransRef,
-          receiverName: ocrReceiverName,
-          receiverNameMatched: receiverNameMatchesExpected(ocrReceiverName),
-          ocrReference,
-          provider,
-          qrProvider: parsed.provider ?? parsed.bankCode ?? '',
-          timestamp: ocrTimestamp,
-        })
-      : decision.reviewReason;
+    const reviewReason = formatReviewDiagnostics({
+      reason: decision.reviewReason,
+      matchPct: ocrMatchPct,
+      expectedAmount,
+      readAmount,
+      ocrAmount: ocrDetectedAmount,
+      qrAmount,
+      amountSource,
+      clientTransRef,
+      serverTransRef,
+      receiverName: ocrReceiverName,
+      receiverNameMatched: receiverNameMatchesExpected(ocrReceiverName),
+      ocrReference,
+      provider,
+      qrProvider: parsed.provider ?? parsed.bankCode ?? '',
+      timestamp: ocrTimestamp,
+    });
 
     if (decision.outcome === 'rejected_no_match') {
       return res.status(400).json({

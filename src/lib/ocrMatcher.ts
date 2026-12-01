@@ -71,26 +71,83 @@ export function hasRecipientMismatchEvidence(ocrText: string): boolean {
 
 const RECIPIENT_FIELD_PATTERNS = [
   /(?:ชื่อบัญชีปลายทาง|ชื่อบัญชีผู้รับ|ชื่อผู้รับ|บัญชีปลายทาง|บัญชีผู้รับ|ผู้รับ|โอนให้|ไปยัง)\s*[:：-]?\s*(.*)/i,
-  /(?:beneficiary|recipient|account name|transfer\s+to|\bto\b)\s*[:：-]?\s*(.*)/i,
+  /(?:beneficiary|recipient|account name|transfer\s+to|paid\s+to|\bto\b)\s*[:：-]?\s*(.*)/i,
 ];
 
+const RECIPIENT_TERMS = [
+  'คณะกรรมการนักเรียน',
+  'สวนกุหลาบ',
+  'ศิริโรจน์',
+  'student council',
+  'suankularb',
+  'siriroj',
+  'panit',
+  '7573',
+] as const;
+
+const NON_RECIPIENT_LINE_RE =
+  /^(?:transfer completed|transfer successful|payment completed|amount\b|total amount\b|fee\b|ค่าธรรมเนียม|ค่าบริการ|ยอดเงิน|จำนวนเงิน|ยอดโอน|ยอดชำระ|transaction\b|reference\b|วันที่|เวลา|date\b|time\b|from\b|ผู้โอน\b|ค่าธรรมเนียม)/i;
+
+function isMaskedReceiverAccount(line: string): boolean {
+  return /(?=.*[x*•])(?=.*\d)[x*•\d-]{6,}/i.test(line);
+}
+
+function cleanRecipientCandidate(value: string): string {
+  return value
+    .split(/(?:จำนวนเงิน|ยอดเงิน|ยอดโอน|ยอดชำระ|amount|fee|ค่าธรรมเนียม|reference|transaction id|date|time)\b/i)[0]
+    .split(/[|•]/)[0]
+    .replace(/^[\s:：-]+|[\s,;:：-]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 export function extractRecipientName(ocrText: string): string | null {
-  const lines = ocrText.split(/\r?\n/);
+  const lines = ocrText.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const appendReceiverContinuation = (startIndex: number, candidate: string): string => {
+    const parts = candidate ? [candidate] : [];
+    for (let offset = 1; offset <= 3 && startIndex + offset < lines.length; offset += 1) {
+      const line = lines[startIndex + offset];
+      if (NON_RECIPIENT_LINE_RE.test(line)) break;
+      const containsReceiverTerm = RECIPIENT_TERMS.some((term) =>
+        normalizeOcrText(line).includes(normalizeOcrText(term)),
+      );
+      if (!containsReceiverTerm && !isMaskedReceiverAccount(line)) break;
+      parts.push(line);
+    }
+    return cleanRecipientCandidate(parts.join(' '));
+  };
+
   for (let index = 0; index < lines.length; index += 1) {
     for (const pattern of RECIPIENT_FIELD_PATTERNS) {
       const match = lines[index].match(pattern);
       if (!match) continue;
 
-      let candidate = match[1].trim();
-      if (!candidate && lines[index + 1]) candidate = lines[index + 1].trim();
-      candidate = candidate
-        .split(/(?:จำนวนเงิน|ยอดเงิน|ยอดโอน|reference|transaction id|date|time|ค่าธรรมเนียม)/i)[0]
-        .split(/[|•]/)[0]
-        .replace(/^[\s:：-]+|[\s,;:：-]+$/g, '')
-        .trim();
+      const candidate = appendReceiverContinuation(index, cleanRecipientCandidate(match[1]));
       if (candidate.length >= 2) return candidate.slice(0, 64);
     }
   }
+
+  const receiverLineIndexes = lines
+    .map((line, index) => ({
+      line,
+      index,
+      hasReceiverTerm: RECIPIENT_TERMS.some((term) =>
+        normalizeOcrText(line).includes(normalizeOcrText(term)),
+      ),
+    }))
+    .filter((entry) => entry.hasReceiverTerm)
+    .map((entry) => entry.index);
+  if (receiverLineIndexes.length > 0) {
+    const startIndex = receiverLineIndexes[0];
+    const endIndex = Math.min(receiverLineIndexes[receiverLineIndexes.length - 1], startIndex + 3);
+    const candidateLines = lines.slice(startIndex, endIndex + 1)
+      .filter((line) => !NON_RECIPIENT_LINE_RE.test(line));
+    const nextLine = lines[endIndex + 1];
+    if (nextLine && isMaskedReceiverAccount(nextLine)) candidateLines.push(nextLine);
+    const candidate = cleanRecipientCandidate(candidateLines.join(' '));
+    if (candidate.length >= 2) return candidate.slice(0, 64);
+  }
+
   return null;
 }
 
@@ -137,11 +194,15 @@ const AMOUNT_SUFFIX_RE = new RegExp(
   'gi',
 );
 const AMOUNT_PREFIX_RE = new RegExp(
-  String.raw`(?:THB|฿)[ \t]*(${AMOUNT_PATTERN})`,
+  String.raw`(?:บาท|baht|THB|฿)[ \t]*(${AMOUNT_PATTERN})`,
+  'gi',
+);
+const FEE_AMOUNT_RE = new RegExp(
+  String.raw`(?:ค่าธรรมเนียม|ค่าบริการ|\bfee\b)[ \t]*[:：-]?[ \t]*(?:(?:บาท|baht|THB|฿)[ \t]*)?${AMOUNT_PATTERN}[ \t]*(?:บาท|baht|THB|฿)?`,
   'gi',
 );
 const LABELED_AMOUNT_RE = new RegExp(
-  String.raw`(?:ยอดเงิน|จำนวนเงิน|ยอดโอน|เงินที่โอน|ยอดชำระ|transfer(?:red)? amount|total amount|paid amount|amount|total paid|paid)[ \t]*[:：-]?[ \t]*(?:THB|฿)?[ \t]*(${AMOUNT_PATTERN})`,
+  String.raw`(?:ยอดเงิน|จำนวนเงิน|ยอดโอน|เงินที่โอน|ยอดชำระ|transfer(?:red)? amount|total amount|paid amount|amount|total paid|paid)[ \t]*[:：-]?[ \t]*(?:(?:บาท|baht|THB|฿)[ \t]*)?(${AMOUNT_PATTERN})[ \t]*(?:บาท|baht|THB|฿)?`,
   'i',
 );
 const REFERENCE_RE =
@@ -194,7 +255,10 @@ export function extractSlipProvider(ocrText: string): string | null {
 export function parseOcrAmount(ocrText: string): number | null {
   const normalizedText = normalizeOcrDigits(ocrText);
   const lines = normalizedText.split(/\r?\n/);
-  for (const line of lines) {
+  const amountLines = lines
+    .map((line) => line.replace(FEE_AMOUNT_RE, ' '))
+    .filter((line) => line.trim().length > 0);
+  for (const line of amountLines) {
     const labeled = line.match(LABELED_AMOUNT_RE);
     if (labeled) {
       const amount = Number.parseFloat(labeled[1].replace(/,/g, ''));
@@ -202,9 +266,7 @@ export function parseOcrAmount(ocrText: string): number | null {
     }
   }
 
-  const amountText = lines
-    .filter((line) => !/ค่าธรรมเนียม|ค่าบริการ|\bfee\b/i.test(line))
-    .join('\n');
+  const amountText = amountLines.join('\n');
   for (const re of [AMOUNT_SUFFIX_RE, AMOUNT_PREFIX_RE]) {
     re.lastIndex = 0;
     for (const match of amountText.matchAll(re)) {

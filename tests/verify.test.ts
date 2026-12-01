@@ -16,6 +16,7 @@ import {
   hasRecipientMismatchEvidence,
   matchesExpectedRecipientName,
   parseOcrAmount,
+  parseSlipOcrFields,
   REVIEWABLE_MATCH_PCT,
 } from '../src/lib/ocrMatcher.ts';
 import {
@@ -315,6 +316,50 @@ test('slip text fields parse across varied Thai bank and e-wallet wording', () =
   assert.equal(parseOcrAmount('ค่าธรรมเนียม 1.00 บาท\nAmount: THB ๕๐.๐๐'), 50);
 });
 
+test('English K PLUS slip extracts Baht amount, multi-line receiver, masked account, and reference', () => {
+  const slip = [
+    'Transfer Completed',
+    'STUDENT COUNCIL BY MR. / SIRIROJ PANIT',
+    'xxx-x-x7573-x',
+    'Amount: 5.00 Baht',
+    'Fee: 0.00 Baht',
+    'Transaction ID: 016335224057ATF02767',
+  ].join('\n');
+  const fields = parseSlipOcrFields(slip);
+
+  assert.equal(fields.matchPct, 99);
+  assert.equal(fields.amount, 5);
+  assert.equal(fields.reference, '016335224057ATF02767');
+  assert.equal(fields.receiverName, 'STUDENT COUNCIL BY MR. / SIRIROJ PANIT xxx-x-x7573-x');
+  assert.equal(fields.receiverNameMatched, true);
+  assert.equal(fields.recipientMismatch, false);
+  assert.deepEqual(
+    decideVoteOutcome({
+      ocrMatchPct: fields.matchPct,
+      ocrDetectedAmount: fields.amount,
+      ocrReceiverName: fields.receiverName,
+      serverTransRef: fields.reference ?? '',
+      clientTransRef: fields.reference ?? '',
+      expectedAmount: 5,
+    }),
+    { outcome: 'verified', reviewReason: 'ocr_verified' },
+  );
+  assert.match(
+    extractRecipientName('Transfer to STUDENT COUNCIL BY MR.\nSIRIROJ PANIT\nxxx-x-x7573-x') ?? '',
+    /STUDENT COUNCIL BY MR\. SIRIROJ PANIT xxx-x-x7573-x/,
+  );
+});
+
+test('amount extraction supports Thai and English currency labels and ignores fees', () => {
+  assert.equal(parseOcrAmount('Fee: 0.00 Baht\nAmount: 5.00 Baht'), 5);
+  assert.equal(parseOcrAmount('Amount: THB 5.00\nFee: 0.00 THB'), 5);
+  assert.equal(parseOcrAmount('ยอดโอน 5.00 บาท\nค่าธรรมเนียม 0.00 บาท'), 5);
+  assert.equal(parseOcrAmount('Paid amount: 5.00 BAHT'), 5);
+  assert.equal(parseOcrAmount('Baht 5.00\nFee: 1.00 Baht'), 5);
+  assert.equal(parseOcrAmount('฿5.00'), 5);
+  assert.equal(parseOcrAmount('Fee: 0.00 Baht'), null);
+});
+
 test('client uses continuous 51–69 review and 70–100 auto-approval thresholds', () => {
   assert.equal(REVIEWABLE_MATCH_PCT, 51);
   assert.equal(AUTO_APPROVE_MATCH_PCT, 70);
@@ -342,7 +387,7 @@ test('client uses continuous 51–69 review and 70–100 auto-approval threshold
   );
 });
 
-test('decideVoteOutcome routes score boundaries and blocks all amount mismatches from auto-approval', () => {
+test('decideVoteOutcome routes score boundaries and prevents underpayments from auto-approval', () => {
   assert.deepEqual(
     decideVoteOutcome({
       ocrMatchPct: 70,
@@ -460,7 +505,7 @@ test('decideVoteOutcome routes score boundaries and blocks all amount mismatches
       clientTransRef: 'REF123',
       expectedAmount: 50,
     }),
-    { outcome: 'flagged', reviewReason: 'amount_mismatch' },
+    { outcome: 'verified', reviewReason: 'ocr_verified' },
   );
 
   assert.deepEqual(
@@ -472,7 +517,7 @@ test('decideVoteOutcome routes score boundaries and blocks all amount mismatches
       clientTransRef: 'REF123',
       expectedAmount: 50,
     }),
-    { outcome: 'flagged', reviewReason: 'amount_mismatch' },
+    { outcome: 'verified', reviewReason: 'ocr_verified' },
   );
 
   assert.deepEqual(

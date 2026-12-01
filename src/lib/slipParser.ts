@@ -366,8 +366,8 @@ export async function runOcrOnSlip(
     } else if (ocrMatchPct >= AUTO_APPROVE_MATCH_PCT) {
       if (ocrDetectedAmount === null) {
         ocrReason = 'amount_null';
-      } else if (Math.round(ocrDetectedAmount * 100) !== Math.round(expectedAmountThb * 100)) {
-        ocrReason = ocrDetectedAmount < expectedAmountThb ? 'amount_low' : 'amount_mismatch';
+      } else if (Math.round(ocrDetectedAmount * 100) < Math.round(expectedAmountThb * 100)) {
+        ocrReason = 'amount_low';
       } else {
         ocrReason = 'ocr_verified';
       }

@@ -80,18 +80,25 @@ function getReviewDiagnosticLines(vote: VoteRecord): string[] {
   const provider = fields.get('p') ?? fields.get('provider');
   const qrProvider = fields.get('qp') ?? fields.get('qr_provider');
   const timestamp = fields.get('t') ?? fields.get('time');
+  const matchPct = fields.get('mp');
   const details: string[] = [];
 
   if (readAmount && readAmount !== '?') {
-    details.push(`คาดหวัง (Expect) ${vote.amount_thb} ฿ : อ่านได้ (Read) ${readAmount} ฿`);
+    details.push(`คาดหวัง ${vote.amount_thb} ฿ : อ่านได้ ${readAmount} ฿`);
   } else {
-    details.push(`คาดหวัง (Expect) ${vote.amount_thb} ฿ : อ่านยอดไม่ได้ (Read unavailable)`);
+    details.push(`คาดหวัง ${vote.amount_thb} ฿ : อ่านยอดไม่ได้`);
   }
   if (expectedReceiver) {
-    details.push(`คาดหวังบัญชี (Expect): ${expectedReceiver}`);
+    details.push(`คาดหวังบัญชี: ${expectedReceiver}`);
     details.push(
-      `อ่านได้บัญชี (Read): ${readReceiver && readReceiver !== '?' ? readReceiver : 'ไม่ชัด (unclear)'}`,
+      `อ่านได้บัญชี: ${readReceiver && readReceiver !== '?' ? readReceiver : 'ไม่ชัด'}`,
     );
+  }
+  if (matchPct) details.push(`คะแนนตรวจสอบ: ${matchPct}%`);
+  if (qrRef && qrRef !== '?') details.push(`เลขอ้างอิง QR: ${qrRef}`);
+  if (ocrRef && ocrRef !== '?' && ocrRef !== qrRef) details.push(`เลขอ้างอิง OCR: ${ocrRef}`);
+  if (clientRef && clientRef !== '?' && clientRef !== qrRef) {
+    details.push(`เลขอ้างอิงที่ส่งมา: ${clientRef}`);
   }
   if (
     ocrAmount && ocrAmount !== '?' &&
@@ -105,8 +112,10 @@ function getReviewDiagnosticLines(vote: VoteRecord): string[] {
   } else if (ocrRef && ocrRef !== '?' && qrRef && ocrRef !== qrRef) {
     details.push(`Ref OCR ${ocrRef} / QR ${qrRef}`);
   }
-  if (provider && provider !== '?') details.push(`แอป ${provider}`);
-  if (qrProvider && qrProvider !== '?' && qrProvider !== provider) details.push(`QR ${qrProvider}`);
+  if (provider && provider !== '?') details.push(`ธนาคาร/แอป: ${provider}`);
+  if (qrProvider && qrProvider !== '?' && qrProvider !== provider) {
+    details.push(`ธนาคาร/แอปจาก QR: ${qrProvider}`);
+  }
   if (timestamp && timestamp !== '?') details.push(`เวลา ${timestamp}`);
   return details;
 }
@@ -1165,7 +1174,7 @@ export function AdminPage() {
                           : 'bg-[#FFB3C6] text-[#1A0B2E]';
                   const amountMismatch =
                     vote.ocr_detected_amount !== null &&
-                    Math.round(vote.ocr_detected_amount * 100) !== Math.round(vote.amount_thb * 100);
+                    Math.round(vote.ocr_detected_amount * 100) < Math.round(vote.amount_thb * 100);
                   const diagnosticLines = getReviewDiagnosticLines(vote);
 
                   return (
@@ -1208,12 +1217,17 @@ export function AdminPage() {
                           <span className="text-[11px] text-[var(--ink-muted)] font-semibold">
                             {getThaiReasonLabel(vote)}
                           </span>
-                          {vote.status === 'flagged' && (
-                            <div className="w-full space-y-0.5 break-words text-[10px] leading-snug text-[var(--ink-muted)]">
-                              {diagnosticLines.map((line, index) => (
-                                <p key={`${vote.id}-diagnostic-${index}`}>{line}</p>
-                              ))}
-                            </div>
+                          {diagnosticLines.length > 0 && (
+                            <details className="w-full text-[10px] leading-snug text-[var(--ink-muted)]">
+                              <summary className="cursor-pointer select-none font-semibold underline underline-offset-2">
+                                ดูรายละเอียด
+                              </summary>
+                              <div className="mt-1 space-y-0.5 break-words">
+                                {diagnosticLines.map((line, index) => (
+                                  <p key={`${vote.id}-diagnostic-${index}`}>{line}</p>
+                                ))}
+                              </div>
+                            </details>
                           )}
                         </div>
                       </td>

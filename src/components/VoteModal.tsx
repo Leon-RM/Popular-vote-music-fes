@@ -165,7 +165,7 @@ export function VoteModal({ band, onClose, onVoteCompleted }: VoteModalProps) {
     ) {
       return 'ยอดใน QR กับสลิปไม่ตรง ระบบจะส่งให้เจ้าหน้าที่ตรวจสอบ';
     }
-    if (Math.round(readAmount * 100) !== Math.round(amountThb * 100)) {
+    if (Math.round(readAmount * 100) < Math.round(amountThb * 100)) {
       return 'ยอดเงินไม่ตรง ระบบจะส่งให้เจ้าหน้าที่ตรวจสอบ';
     }
     return 'ตรวจสอบสลิปแล้ว';
