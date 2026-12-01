@@ -208,6 +208,7 @@ export function VoteModal({ band, onClose, onVoteCompleted }: VoteModalProps) {
           ocrTimestamp: ocrResult?.ocrTimestamp || decodedSlip?.timestamp || '',
           ocrProvider: ocrResult?.ocrProvider ?? '',
           ocrReason: currentOcrStatus(ocrResult),
+          ocrRawText: ocrResult?.ocrRawText ?? '',
         }),
       });
       const data = (await res.json().catch(() => ({}))) as { status?: string; message?: string; error?: string };

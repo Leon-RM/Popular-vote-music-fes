@@ -18,6 +18,7 @@ export interface OcrSlipResult {
   ocrReference: string | null;
   ocrTimestamp: string | null;
   ocrProvider: string | null;
+  ocrRawText: string;
 }
 
 export function isRecipientMatchReviewable(
@@ -346,6 +347,7 @@ export async function runOcrOnSlip(
         ocrReference: null,
         ocrTimestamp: null,
         ocrProvider: null,
+        ocrRawText: text.slice(0, 2000),
       };
     }
 
@@ -386,6 +388,7 @@ export async function runOcrOnSlip(
       ocrReference: fields.reference,
       ocrTimestamp: fields.timestamp,
       ocrProvider: fields.provider,
+      ocrRawText: text.slice(0, 2000),
     };
   } catch {
     return {
@@ -399,6 +402,7 @@ export async function runOcrOnSlip(
       ocrReference: null,
       ocrTimestamp: null,
       ocrProvider: null,
+      ocrRawText: '',
     };
   }
 }

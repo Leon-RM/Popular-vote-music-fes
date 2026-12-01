@@ -30,6 +30,7 @@ interface VoteRequestBody {
   ocrTimestamp?: unknown;
   ocrProvider?: unknown;
   ocrReason?: unknown;
+  ocrRawText?: unknown;
 }
 
 function compactDiagnostic(value: unknown, maxLength: number): string {
@@ -106,6 +107,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const ocrTimestamp = compactDiagnostic(body.ocrTimestamp, 24);
     const ocrProvider = compactDiagnostic(body.ocrProvider, 20);
     const clientOcrReason = typeof body.ocrReason === 'string' ? body.ocrReason.slice(0, 64) : '';
+    const ocrRawText = typeof body.ocrRawText === 'string' ? body.ocrRawText.slice(0, 2000) : '';
     // Client reason is diagnostic only — never used for the decision or review_reason.
 
     if (!bandId) {
@@ -258,6 +260,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         ocr_match_pct: ocrMatchPct,
         ocr_detected_amount: readAmount,
         review_reason: reviewReason,
+        ocr_raw_text: ocrRawText,
       });
 
       if (insertErr) {
@@ -294,6 +297,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       ocr_match_pct: ocrMatchPct,
       ocr_detected_amount: ocrDetectedAmount,
       review_reason: reviewReason,
+      ocr_raw_text: ocrRawText,
     });
 
     if (insertFlagErr) {
@@ -318,4 +322,3 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(500).json({ error: 'เกิดข้อผิดพลาดภายในระบบ' });
   }
 }
-
