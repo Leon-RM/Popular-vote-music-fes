@@ -60,12 +60,12 @@ export function receiverNameMatchesExpected(name: string | null | undefined): bo
 /**
  * Decides the vote outcome from server-side inputs.
  *
- * Decision rules (in priority order):
- * 1. Match scores 0–50 → rejected_no_match
- * 2. Scores 51–69, reference/amount conflicts, or amount uncertainty → flagged
- * 3. Scores 70–100 with a matching recipient, sufficient amount, and consistent reference → verified
+ * Decision rules (3-tier continuous bands with no gaps):
+ * 1. 0–50%: rejected_no_match (immediate rejection)
+ * 2. 51–69%: flagged (manual review required)
+ * 3. 70–100%: verified (auto-approve when receiver matches AND amount >= expected)
  *
- * A reference or amount conflict prevents automatic approval and enters review.
+ * Amount validation: If amount is null or < expected at 70%+ tier, route to flagged instead.
  */
 export function decideVoteOutcome(input: VoteDecisionInput): VoteDecisionResult {
   const {
@@ -84,6 +84,7 @@ export function decideVoteOutcome(input: VoteDecisionInput): VoteDecisionResult 
   const receiverNameMatched = receiverNameMatchesExpected(ocrReceiverName);
   const receiverNameMismatch = Boolean(ocrReceiverName) && !receiverNameMatched;
 
+  // Tier 1: 0–50% match → Reject immediately
   if (ocrFailed || ocrMatchPct <= 50) {
     outcome = 'rejected_no_match';
     reviewReason = ocrFailed
@@ -91,32 +92,59 @@ export function decideVoteOutcome(input: VoteDecisionInput): VoteDecisionResult 
       : receiverNameMismatch || input.ocrRecipientMismatch
         ? 'no_match'
         : 'partial_match';
-  } else if (
+    return { outcome, reviewReason };
+  }
+
+  // Reference mismatch check (applies to all tiers 51%+)
+  if (
     serverTransRef.length > 0 &&
     clientTransRef.length > 0 &&
     serverTransRef !== clientTransRef
   ) {
     outcome = 'flagged';
     reviewReason = 'ref_mismatch';
-  } else if (amountSourceMismatch) {
-    outcome = 'flagged';
-    reviewReason = 'amount_mismatch';
-  } else if (ocrDetectedAmount === null) {
-    outcome = 'flagged';
-    reviewReason = 'amount_null';
-  } else if (Math.round(ocrDetectedAmount * 100) < Math.round(expectedAmount * 100)) {
-    outcome = 'flagged';
-    reviewReason = 'amount_low';
-  } else if (ocrMatchPct < 70) {
-    outcome = 'flagged';
-    reviewReason = receiverNameMismatch ? 'recipient_mismatch' : 'partial_match';
-  } else if (!receiverNameMatched) {
-    outcome = 'flagged';
-    reviewReason = receiverNameMismatch ? 'recipient_mismatch' : 'recipient_unconfirmed';
-  } else {
-    outcome = 'verified';
-    reviewReason = 'ocr_verified';
+    return { outcome, reviewReason };
   }
 
+  // Amount source mismatch check (OCR and QR disagree)
+  if (amountSourceMismatch) {
+    outcome = 'flagged';
+    reviewReason = 'amount_mismatch';
+    return { outcome, reviewReason };
+  }
+
+  // Tier 3: 70–100% match → Auto-approve when receiver matches AND amount is valid
+  if (ocrMatchPct >= 70) {
+    if (!receiverNameMatched) {
+      // High match % but receiver name doesn't match expected → flag for review
+      outcome = 'flagged';
+      reviewReason = receiverNameMismatch ? 'recipient_mismatch' : 'recipient_unconfirmed';
+      return { outcome, reviewReason };
+    }
+
+    // Amount validation at 70%+ tier
+    if (ocrDetectedAmount === null) {
+      // Amount unreadable at high confidence → flag for review (manual verification needed)
+      outcome = 'flagged';
+      reviewReason = 'amount_null';
+      return { outcome, reviewReason };
+    }
+
+    if (Math.round(ocrDetectedAmount * 100) < Math.round(expectedAmount * 100)) {
+      // Amount too low at high confidence → flag for review (possible underpayment)
+      outcome = 'flagged';
+      reviewReason = 'amount_low';
+      return { outcome, reviewReason };
+    }
+
+    // All checks passed: 70%+ match, receiver confirmed, amount >= expected → AUTO-APPROVE
+    outcome = 'verified';
+    reviewReason = 'ocr_verified';
+    return { outcome, reviewReason };
+  }
+
+  // Tier 2: 51–69% match → Flag for manual review
+  outcome = 'flagged';
+  reviewReason = receiverNameMismatch ? 'recipient_mismatch' : 'partial_match';
   return { outcome, reviewReason };
 }

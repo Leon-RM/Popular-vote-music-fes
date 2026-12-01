@@ -250,14 +250,19 @@ export function extractSlipProvider(ocrText: string): string | null {
 
 /**
  * Parses the first positive Thai-baht amount from the OCR text (skipping 0.00 fees).
+ * Enhanced with multi-strategy extraction for various bank layouts (English/Thai, multi-line).
  * Returns null when unparseable. NEVER falls back to the QR-decoded amount.
  */
 export function parseOcrAmount(ocrText: string): number | null {
   const normalizedText = normalizeOcrDigits(ocrText);
   const lines = normalizedText.split(/\r?\n/);
+  
+  // Strip fee lines completely (they always show 0.00 and confuse amount detection)
   const amountLines = lines
     .map((line) => line.replace(FEE_AMOUNT_RE, ' '))
     .filter((line) => line.trim().length > 0);
+
+  // Strategy 1: Labeled amount patterns (ยอดเงิน, Amount, etc.) — highest priority
   for (const line of amountLines) {
     const labeled = line.match(LABELED_AMOUNT_RE);
     if (labeled) {
@@ -266,6 +271,7 @@ export function parseOcrAmount(ocrText: string): number | null {
     }
   }
 
+  // Strategy 2: Amount with Baht/THB/฿ marker (suffix or prefix) — adjacent or same line
   const amountText = amountLines.join('\n');
   for (const re of [AMOUNT_SUFFIX_RE, AMOUNT_PREFIX_RE]) {
     re.lastIndex = 0;
@@ -278,6 +284,42 @@ export function parseOcrAmount(ocrText: string): number | null {
       }
     }
   }
+
+  // Strategy 3: Multi-line detection — amount within 2 lines of keywords
+  const amountKeywords = /(?:ยอดเงิน|จำนวนเงิน|ยอดโอน|เงินที่โอน|ยอดชำระ|transfer(?:red)? amount|total amount|paid amount|amount|total paid|paid)/i;
+  const bahtMarkers = /(?:บาท|baht|THB|฿)/i;
+  
+  for (let i = 0; i < amountLines.length; i++) {
+    const line = amountLines[i];
+    if (amountKeywords.test(line) || bahtMarkers.test(line)) {
+      // Check this line and next 2 lines for standalone numbers
+      for (let offset = 0; offset <= 2 && i + offset < amountLines.length; offset++) {
+        const targetLine = amountLines[i + offset];
+        // Extract clean number patterns: 1,234.56 or 1234.56 or 1,234 or 1234
+        const numberMatch = targetLine.match(/\b(\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)\b/);
+        if (numberMatch) {
+          const amount = Number.parseFloat(numberMatch[1].replace(/,/g, ''));
+          // Only accept amounts >= 1 THB (ignore dates/times/refs which are usually > 100)
+          if (Number.isFinite(amount) && amount >= 1 && amount <= 100000) {
+            return amount;
+          }
+        }
+      }
+    }
+  }
+
+  // Strategy 4: Last resort — any standalone positive number between 1-100000 THB near baht markers
+  const linesWithBaht = amountLines.filter(line => bahtMarkers.test(line));
+  for (const line of linesWithBaht) {
+    const numberMatch = line.match(/\b(\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)\b/);
+    if (numberMatch) {
+      const amount = Number.parseFloat(numberMatch[1].replace(/,/g, ''));
+      if (Number.isFinite(amount) && amount >= 1 && amount <= 100000) {
+        return amount;
+      }
+    }
+  }
+
   return null;
 }
 

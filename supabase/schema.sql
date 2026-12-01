@@ -149,3 +149,6 @@ create policy "allow_all_votes" on public.votes for all to public using (true) w
 
 drop policy if exists "allow_all_event_settings" on public.event_settings;
 create policy "allow_all_event_settings" on public.event_settings for all to public using (true) with check (true);
+
+-- Add OCR raw text column for debugging amount parsing issues (2000 char limit)
+alter table public.votes add column if not exists ocr_raw_text varchar(2000);

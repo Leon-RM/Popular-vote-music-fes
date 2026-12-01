@@ -59,6 +59,7 @@ export interface VoteRecord {
   ocr_match_pct: number | null;
   ocr_detected_amount: number | null;
   review_reason: string | null;
+  ocr_raw_text: string | null;
 }
 
 export interface ArchivedEventItem {
