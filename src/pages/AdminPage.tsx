@@ -16,7 +16,8 @@ import {
 } from '../lib/promptpay';
 
 function getThaiReasonLabel(vote: VoteRecord): string {
-  switch (vote.review_reason) {
+  const reasonCode = vote.review_reason?.split('|', 1)[0] ?? null;
+  switch (reasonCode) {
     case 'ocr_verified':
       return 'ยืนยันอัตโนมัติ';
     case 'partial_match':
@@ -24,6 +25,8 @@ function getThaiReasonLabel(vote: VoteRecord): string {
     case 'no_match':
       return 'ไม่พบชื่อบัญชี';
     case 'amount_low':
+      return 'ยอดเงินไม่ตรง';
+    case 'amount_mismatch':
       return 'ยอดเงินไม่ตรง';
     case 'amount_null':
       return 'อ่านยอดไม่ได้';
@@ -47,6 +50,53 @@ function getThaiReasonLabel(vote: VoteRecord): string {
       if (vote.status === 'flagged') return 'รอตรวจสอบ';
       return 'ยกเลิก';
   }
+}
+
+function getReviewDiagnosticLabel(vote: VoteRecord): string {
+  const reasonParts = vote.review_reason?.split('|') ?? [];
+  if (reasonParts.length < 2) return '';
+  const fields = new Map(
+    reasonParts.slice(1)
+      .map((part) => {
+        const separator = part.indexOf('=');
+        return separator < 0
+          ? null
+          : [part.slice(0, separator), part.slice(separator + 1)] as const;
+      })
+      .filter((entry): entry is readonly [string, string] => entry !== null),
+  );
+  const readAmount = fields.get('read');
+  const ocrAmount = fields.get('ocr_amount');
+  const qrAmount = fields.get('qr_amount');
+  const clientRef = fields.get('client_ref');
+  const qrRef = fields.get('qr_ref');
+  const ocrRef = fields.get('ocr_ref');
+  const provider = fields.get('provider');
+  const qrProvider = fields.get('qr_provider');
+  const timestamp = fields.get('time');
+  const details: string[] = [];
+
+  if (readAmount && readAmount !== '?') {
+    details.push(`คาดหวัง ${vote.amount_thb} ฿ / อ่านได้ ${readAmount} ฿`);
+  } else {
+    details.push(`คาดหวัง ${vote.amount_thb} ฿ / อ่านยอดไม่ได้`);
+  }
+  if (
+    ocrAmount && ocrAmount !== '?' &&
+    qrAmount && qrAmount !== '?' &&
+    ocrAmount !== qrAmount
+  ) {
+    details.push(`OCR ${ocrAmount} ฿ / QR ${qrAmount} ฿`);
+  }
+  if (clientRef && clientRef !== '?' && qrRef && qrRef !== '?' && clientRef !== qrRef) {
+    details.push(`Ref แอป ${clientRef} / QR ${qrRef}`);
+  } else if (ocrRef && ocrRef !== '?' && qrRef && ocrRef !== qrRef) {
+    details.push(`Ref OCR ${ocrRef} / QR ${qrRef}`);
+  }
+  if (provider && provider !== '?') details.push(`แอป ${provider}`);
+  if (qrProvider && qrProvider !== '?' && qrProvider !== provider) details.push(`QR ${qrProvider}`);
+  if (timestamp && timestamp !== '?') details.push(`เวลา ${timestamp}`);
+  return details.join(' • ');
 }
 import { useTheme } from '../lib/theme';
 import { ThemeToggle } from '../components/ThemeToggle';
@@ -905,13 +955,15 @@ export function AdminPage() {
                   const pctClass =
                     pct === null
                       ? 'bg-[var(--bg-card-alt)] text-[var(--ink-muted)]'
-                      : pct >= 50
+                      : pct >= 70
                         ? 'bg-[#6EE7B7] text-[#1A0B2E]'
-                        : pct > 0
+                        : pct > 50
                           ? 'bg-[#FFD166] text-[#1A0B2E]'
                           : 'bg-[#FFB3C6] text-[#1A0B2E]';
                   const amountMismatch =
-                    vote.ocr_detected_amount !== null && vote.ocr_detected_amount < vote.amount_thb;
+                    vote.ocr_detected_amount !== null &&
+                    Math.round(vote.ocr_detected_amount * 100) !== Math.round(vote.amount_thb * 100);
+                  const diagnosticLabel = getReviewDiagnosticLabel(vote);
 
                   return (
                     <tr
@@ -953,6 +1005,14 @@ export function AdminPage() {
                           <span className="text-[11px] text-[var(--ink-muted)] font-semibold">
                             {getThaiReasonLabel(vote)}
                           </span>
+                          {vote.status === 'flagged' && (
+                            <span
+                              className="max-w-[260px] text-[9px] leading-tight text-[var(--ink-muted)]"
+                              title={diagnosticLabel}
+                            >
+                              {diagnosticLabel}
+                            </span>
+                          )}
                         </div>
                       </td>
                       <td className="py-2 pr-2">

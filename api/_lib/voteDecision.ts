@@ -14,8 +14,10 @@ export type VoteOutcome =
 export interface VoteDecisionInput {
   /** Keyword match score 0–100, already clamped by the caller */
   ocrMatchPct: number;
-  /** Amount parsed from OCR text; null means unparseable */
+  /** Best available amount from OCR or parsed QR; null means unparseable */
   ocrDetectedAmount: number | null;
+  /** OCR and QR amount fields disagree beyond the accepted rounding tolerance */
+  amountSourceMismatch?: boolean;
   /** True when client OCR crashed or returned unreadable/empty text */
   ocrFailed?: boolean;
   /** True only when readable OCR found a recipient field with no configured-name match */
@@ -38,22 +40,18 @@ export interface VoteDecisionResult {
  * Decides the vote outcome from server-side inputs.
  *
  * Decision rules (in priority order):
- * 1. Unreadable OCR or recipient match below 90 → rejected_no_match ("no_match")
- * 2. Strong recipient match (≥ 90) with amount uncertainty → flagged for admin review
- * 3. Strong recipient match (≥ 90):
- *    a. ocrDetectedAmount ≥ expectedAmount − 0.01 → verified ("ocr_verified")
- *    b. otherwise → flagged for admin review
+ * 1. Match scores 0–50 → rejected_no_match
+ * 2. Scores 51–69, reference/amount conflicts, or amount uncertainty → flagged
+ * 3. Scores 70–100 with an exact amount and consistent reference → verified
  *
- * Only high-confidence recipient matches can be verified or sent for amount review.
- * Additionally: when both serverTransRef and clientTransRef are non-empty and
- * disagree, the reviewReason is overridden to "ref_mismatch" (outcome unchanged).
+ * A reference or amount conflict prevents automatic approval and enters review.
  */
 export function decideVoteOutcome(input: VoteDecisionInput): VoteDecisionResult {
   const {
     ocrMatchPct,
     ocrDetectedAmount,
     ocrFailed,
-    ocrRecipientMismatch,
+    amountSourceMismatch,
     serverTransRef,
     clientTransRef,
     expectedAmount,
@@ -62,35 +60,31 @@ export function decideVoteOutcome(input: VoteDecisionInput): VoteDecisionResult 
   let outcome: VoteOutcome;
   let reviewReason: string;
 
-  if (!ocrFailed && ocrRecipientMismatch) {
-    // Missing a keyword alone is not proof of a mismatch; require recipient-field evidence.
+  if (ocrFailed || ocrMatchPct <= 50) {
     outcome = 'rejected_no_match';
-    reviewReason = 'no_match';
-  } else if (ocrFailed || ocrMatchPct < 90) {
-    outcome = 'rejected_no_match';
-    reviewReason = ocrFailed ? 'ocr_failed' : 'partial_match';
-  } else if (ocrDetectedAmount === null) {
-    // The recipient matches, but the amount needs human review.
-    outcome = 'flagged';
-    reviewReason = 'amount_null';
-  } else if (ocrDetectedAmount >= expectedAmount - 0.01) {
-    outcome = 'verified';
-    reviewReason = 'ocr_verified';
-  } else {
-    // An amount discrepancy is reviewable and must not hard-reject a valid transfer slip.
-    outcome = 'flagged';
-    reviewReason = 'amount_low';
-  }
-
-  // Ref-mismatch override: applies when both refs are present and disagree.
-  // The outcome (verified / flagged / rejected) is not changed — only the
-  // reason code is updated so admins can see the discrepancy.
-  if (
+    reviewReason = ocrFailed ? 'ocr_failed' : input.ocrRecipientMismatch ? 'no_match' : 'partial_match';
+  } else if (
     serverTransRef.length > 0 &&
     clientTransRef.length > 0 &&
     serverTransRef !== clientTransRef
   ) {
+    outcome = 'flagged';
     reviewReason = 'ref_mismatch';
+  } else if (amountSourceMismatch) {
+    outcome = 'flagged';
+    reviewReason = 'amount_mismatch';
+  } else if (ocrDetectedAmount === null) {
+    outcome = 'flagged';
+    reviewReason = 'amount_null';
+  } else if (Math.round(ocrDetectedAmount * 100) !== Math.round(expectedAmount * 100)) {
+    outcome = 'flagged';
+    reviewReason = ocrDetectedAmount < expectedAmount ? 'amount_low' : 'amount_mismatch';
+  } else if (ocrMatchPct < 70) {
+    outcome = 'flagged';
+    reviewReason = 'partial_match';
+  } else {
+    outcome = 'verified';
+    reviewReason = 'ocr_verified';
   }
 
   return { outcome, reviewReason };

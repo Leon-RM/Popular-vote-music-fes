@@ -31,7 +31,8 @@ export const DISTINCTIVE_KEYWORDS = [
 ] as const;
 
 export const MIN_RECIPIENT_KEYWORD_MATCHES = 3;
-export const MIN_RECIPIENT_MATCH_PCT = 90;
+export const REVIEWABLE_MATCH_PCT = 51;
+export const AUTO_APPROVE_MATCH_PCT = 70;
 
 const ALL_KEYWORDS: readonly string[] = [...THAI_KEYWORDS, ...ENGLISH_KEYWORDS];
 
@@ -79,35 +80,126 @@ export function computeRecipientMatchPct(ocrText: string): number {
   if (!text) return 0;
   const matched = ALL_KEYWORDS.filter((kw) => text.includes(normalizeOcrText(kw)));
   if (matched.length === 0) return 0;
+  const recipientContext = hasRecipientMismatchEvidence(ocrText);
 
-  if (
-    hasRecipientMismatchEvidence(ocrText) &&
-    matched.length >= MIN_RECIPIENT_KEYWORD_MATCHES
-  ) {
+  if (recipientContext && matched.length >= MIN_RECIPIENT_KEYWORD_MATCHES) {
     return 100;
   }
+  if (recipientContext && matched.length === 2) return 65;
+  if (recipientContext && matched.length === 1 && hasDistinctiveKeyword(ocrText)) return 55;
 
   return Math.min(99, Math.max(0, Math.round((matched.length / 4) * 100)));
 }
 
-// Matches suffix ("50.00 บาท", "1,234.50 THB", "50 ฿") or prefix ("THB 50.00", "฿50.00", "จำนวนเงิน 50.00")
-// Uses horizontal whitespace and (?!\s*\d) on suffix so "...7573 THB 25.00" parses 25.00 instead of 7573.
-const AMOUNT_SUFFIX_RE = /(\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)[ \t]*(?:บาท|THB|฿)(?![ \t]*\d)/gi;
-const AMOUNT_PREFIX_RE = /(?:THB|฿|จำนวนเงิน|จำนวน)[ \t]*:?[ \t]*(\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)/gi;
+function normalizeOcrDigits(input: string): string {
+  return input.replace(/[๐-๙]/g, (digit) => String('๐๑๒๓๔๕๖๗๘๙'.indexOf(digit)));
+}
+
+const AMOUNT_PATTERN = String.raw`(?:\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)`;
+const AMOUNT_SUFFIX_RE = new RegExp(
+  String.raw`(${AMOUNT_PATTERN})[ \t]*(?:บาท|baht|THB|฿)(?![ \t]*\d)`,
+  'gi',
+);
+const AMOUNT_PREFIX_RE = new RegExp(
+  String.raw`(?:THB|฿)[ \t]*(${AMOUNT_PATTERN})`,
+  'gi',
+);
+const LABELED_AMOUNT_RE = new RegExp(
+  String.raw`(?:ยอดเงิน|จำนวนเงิน|ยอดโอน|เงินที่โอน|ยอดชำระ|transfer(?:red)? amount|total amount|paid amount|amount|total paid|paid)[ \t]*[:：-]?[ \t]*(?:THB|฿)?[ \t]*(${AMOUNT_PATTERN})`,
+  'i',
+);
+const REFERENCE_RE =
+  /(?:เลขที่รายการ|เลขที่ทำรายการ|เลขอ้างอิง|หมายเลขอ้างอิง|รหัสอ้างอิง|หมายเลขรายการ|reference(?:\s*(?:no|number|id))?|transaction\s*(?:id|no|number|ref)|txn\s*(?:id|no|ref)|trans\s*ref)\s*[.:#-]?\s*([A-Z0-9][A-Z0-9-]{5,})/i;
+const TIMESTAMP_RE =
+  /(?:\b\d{4}[/-]\d{1,2}[/-]\d{1,2}|\b\d{1,2}[/-]\d{1,2}[/-]\d{2,4})(?:[ T,]+\d{1,2}:\d{2}(?::\d{2})?)?/;
+const TEXT_DATE_RE =
+  /\b\d{1,2}\s+(?:มกราคม|กุมภาพันธ์|มีนาคม|เมษายน|พฤษภาคม|มิถุนายน|กรกฎาคม|สิงหาคม|กันยายน|ตุลาคม|พฤศจิกายน|ธันวาคม|ม\.ค\.|ก\.พ\.|มี\.ค\.|เม\.ย\.|พ\.ค\.|มิ\.ย\.|ก\.ค\.|ส\.ค\.|ก\.ย\.|ต\.ค\.|พ\.ย\.|ธ\.ค\.|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+\d{2,4}(?:[ ,T]+\d{1,2}:\d{2}(?::\d{2})?)?/i;
+
+const PROVIDER_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/\bk\s*plus\b|\bk\s*bank\b|\bkbank\b|\bmake(?:\s+by)?\s+kbank\b|กสิกร/, 'KBank'],
+  [/\bscb\b|ไทยพาณิชย์/, 'SCB'],
+  [/\btrue\s*money\b|\btruemoney\b|ทรูมันนี่/, 'TrueMoney'],
+  [/\bbbl\b|\bbangkok\s*bank\b|กรุงเทพ/, 'Bangkok Bank'],
+  [/\bkrungthai\b|\bktb\b|กรุงไทย/, 'Krungthai'],
+  [/\bkrungsri\b|\bbay\b|กรุงศรี/, 'Krungsri'],
+  [/\bttb\b|\btmb\b|\bthanachart\b|ทหารไทยธนชาต/, 'ttb'],
+  [/\bgsb\b|ออมสิน/, 'GSB'],
+  [/\buob\b|ยูโอบี/, 'UOB'],
+  [/\bcimb\b|ซีไอเอ็มบี/, 'CIMB'],
+  [/\bbaac\b|ธ\.ก\.ส\.|เพื่อการเกษตร/, 'BAAC'],
+  [/\bghb\b|อาคารสงเคราะห์/, 'GHB'],
+  [/\bkkp\b|เกียรตินาคิน/, 'KKP'],
+];
+
+export function extractSlipReference(ocrText: string): string | null {
+  const match = normalizeOcrDigits(ocrText).match(REFERENCE_RE);
+  return match?.[1]?.slice(0, 40) ?? null;
+}
+
+export function extractSlipTimestamp(ocrText: string): string | null {
+  const text = normalizeOcrDigits(ocrText);
+  return (text.match(TIMESTAMP_RE) ?? text.match(TEXT_DATE_RE))?.[0]?.slice(0, 32) ?? null;
+}
+
+export function extractSlipProvider(ocrText: string): string | null {
+  const text = normalizeOcrText(ocrText);
+  const knownProvider = PROVIDER_PATTERNS.find(([pattern]) => pattern.test(text))?.[1];
+  if (knownProvider) return knownProvider;
+  const thaiBank = ocrText.match(/ธนาคาร\s*([ก-๙]+)/);
+  if (thaiBank) return `ธนาคาร${thaiBank[1]}`.slice(0, 20);
+  const genericBank = text.match(/\b([a-z][a-z0-9 ]{1,20})\s+bank\b/i);
+  return genericBank?.[1]?.trim().replace(/\s+/g, ' ').slice(0, 20) ?? null;
+}
 
 /**
  * Parses the first positive Thai-baht amount from the OCR text (skipping 0.00 fees).
  * Returns null when unparseable. NEVER falls back to the QR-decoded amount.
  */
 export function parseOcrAmount(ocrText: string): number | null {
+  const normalizedText = normalizeOcrDigits(ocrText);
+  const lines = normalizedText.split(/\r?\n/);
+  for (const line of lines) {
+    const labeled = line.match(LABELED_AMOUNT_RE);
+    if (labeled) {
+      const amount = Number.parseFloat(labeled[1].replace(/,/g, ''));
+      if (Number.isFinite(amount) && amount > 0) return amount;
+    }
+  }
+
+  const amountText = lines
+    .filter((line) => !/ค่าธรรมเนียม|ค่าบริการ|\bfee\b/i.test(line))
+    .join('\n');
   for (const re of [AMOUNT_SUFFIX_RE, AMOUNT_PREFIX_RE]) {
     re.lastIndex = 0;
-    for (const match of ocrText.matchAll(re)) {
-      const numeric = Number.parseFloat(match[1].replace(/,/g, ''));
+    for (const match of amountText.matchAll(re)) {
+      const numericText = match[1] ?? match[2];
+      if (!numericText) continue;
+      const numeric = Number.parseFloat(numericText.replace(/,/g, ''));
       if (Number.isFinite(numeric) && numeric > 0) {
         return numeric;
       }
     }
   }
   return null;
+}
+
+export interface ParsedSlipOcrFields {
+  matchPct: number;
+  amount: number | null;
+  reference: string | null;
+  timestamp: string | null;
+  provider: string | null;
+  recipientMismatch: boolean;
+}
+
+export function parseSlipOcrFields(ocrText: string): ParsedSlipOcrFields {
+  const matchPct = computeRecipientMatchPct(ocrText);
+  return {
+    matchPct,
+    amount: parseOcrAmount(ocrText),
+    reference: extractSlipReference(ocrText),
+    timestamp: extractSlipTimestamp(ocrText),
+    provider: extractSlipProvider(ocrText),
+    recipientMismatch: matchPct <= 50 && hasRecipientMismatchEvidence(ocrText),
+  };
 }

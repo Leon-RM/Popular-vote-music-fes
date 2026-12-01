@@ -21,7 +21,45 @@ interface VoteRequestBody {
   ocrDetectedAmount?: unknown;
   ocrFailed?: unknown;
   ocrRecipientMismatch?: unknown;
+  ocrReference?: unknown;
+  ocrTimestamp?: unknown;
+  ocrProvider?: unknown;
   ocrReason?: unknown;
+}
+
+function compactDiagnostic(value: unknown, maxLength: number): string {
+  if (typeof value !== 'string') return '';
+  return value.replace(/[\u0000-\u001f|;]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, maxLength);
+}
+
+function formatReviewDiagnostics(input: {
+  reason: string;
+  expectedAmount: number;
+  readAmount: number | null;
+  ocrAmount: number | null;
+  qrAmount: number | null;
+  amountSource: string;
+  clientTransRef: string;
+  serverTransRef: string;
+  ocrReference: string;
+  provider: string;
+  qrProvider: string;
+  timestamp: string;
+}): string {
+  const fields = [
+    `expected=${input.expectedAmount.toFixed(2)}`,
+    `read=${input.readAmount === null ? '?' : input.readAmount.toFixed(2)}`,
+    `ocr_amount=${input.ocrAmount === null ? '?' : input.ocrAmount.toFixed(2)}`,
+    `qr_amount=${input.qrAmount === null ? '?' : input.qrAmount.toFixed(2)}`,
+    `source=${input.amountSource}`,
+    `client_ref=${compactDiagnostic(input.clientTransRef, 28) || '?'}`,
+    `qr_ref=${compactDiagnostic(input.serverTransRef, 28) || '?'}`,
+    `ocr_ref=${compactDiagnostic(input.ocrReference, 28) || '?'}`,
+    `provider=${compactDiagnostic(input.provider, 20) || '?'}`,
+    `qr_provider=${compactDiagnostic(input.qrProvider, 20) || '?'}`,
+    `time=${compactDiagnostic(input.timestamp, 24) || '?'}`,
+  ];
+  return `${input.reason}|${fields.join('|')}`.slice(0, 320);
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
@@ -41,7 +79,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     // --- Sanitize OCR inputs ---
     const ocrMatchPct =
       typeof body.ocrMatchPct === 'number' && Number.isFinite(body.ocrMatchPct)
-        ? Math.max(0, Math.min(100, body.ocrMatchPct))
+        ? Math.round(Math.max(0, Math.min(100, body.ocrMatchPct)))
         : 0;
     const ocrDetectedAmount =
       typeof body.ocrDetectedAmount === 'number' &&
@@ -51,6 +89,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         : null;
     const ocrFailed = body.ocrFailed === true;
     const ocrRecipientMismatch = body.ocrRecipientMismatch === true;
+    const ocrReference = compactDiagnostic(body.ocrReference, 40);
+    const ocrTimestamp = compactDiagnostic(body.ocrTimestamp, 24);
+    const ocrProvider = compactDiagnostic(body.ocrProvider, 20);
     const clientOcrReason = typeof body.ocrReason === 'string' ? body.ocrReason.slice(0, 64) : '';
     // Client reason is diagnostic only — never used for the decision or review_reason.
 
@@ -143,16 +184,46 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (clientOcrReason) {
       console.log('[vote] client ocrReason (diagnostic):', clientOcrReason);
     }
+    const qrAmount = parsed.decodedAmount;
+    const readAmount = ocrDetectedAmount ?? qrAmount;
+    const amountSourceMismatch =
+      ocrDetectedAmount !== null &&
+      qrAmount !== null &&
+      Math.round(ocrDetectedAmount * 100) !== Math.round(qrAmount * 100);
+    const amountSource = ocrDetectedAmount !== null && qrAmount !== null
+      ? 'ocr+qr'
+      : ocrDetectedAmount !== null
+        ? 'ocr'
+        : qrAmount !== null
+          ? 'qr'
+          : 'unknown';
+    const provider = ocrProvider || parsed.provider || '';
     const decision = decideVoteOutcome({
       ocrMatchPct,
-      ocrDetectedAmount,
+      ocrDetectedAmount: readAmount,
+      amountSourceMismatch,
       ocrFailed,
       ocrRecipientMismatch,
       serverTransRef,
       clientTransRef,
       expectedAmount,
     });
-    const reviewReason = decision.reviewReason;
+    const reviewReason = decision.outcome === 'flagged'
+      ? formatReviewDiagnostics({
+          reason: decision.reviewReason,
+          expectedAmount,
+          readAmount,
+          ocrAmount: ocrDetectedAmount,
+          qrAmount,
+          amountSource,
+          clientTransRef,
+          serverTransRef,
+          ocrReference,
+          provider,
+          qrProvider: parsed.provider ?? parsed.bankCode ?? '',
+          timestamp: ocrTimestamp,
+        })
+      : decision.reviewReason;
 
     if (decision.outcome === 'rejected_no_match') {
       return res.status(400).json({
@@ -170,7 +241,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         raw_payload: rawPayload.slice(0, 1000),
         status: 'verified',
         ocr_match_pct: ocrMatchPct,
-        ocr_detected_amount: ocrDetectedAmount,
+        ocr_detected_amount: readAmount,
         review_reason: reviewReason,
       });
 

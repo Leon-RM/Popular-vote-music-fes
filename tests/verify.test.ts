@@ -6,12 +6,21 @@ import { resolveEffectiveEventStatus } from '../api/_lib/eventStatus.ts';
 import { verifyAdminPasscode } from '../api/_lib/auth.ts';
 import { decideVoteOutcome } from '../api/_lib/voteDecision.ts';
 import {
+  AUTO_APPROVE_MATCH_PCT,
   computeRecipientMatchPct,
+  extractSlipProvider,
+  extractSlipReference,
+  extractSlipTimestamp,
   hasDistinctiveKeyword,
   hasRecipientMismatchEvidence,
   parseOcrAmount,
+  REVIEWABLE_MATCH_PCT,
 } from '../src/lib/ocrMatcher.ts';
-import { isRecipientMatchConfirmed, parseThaiSlipQrString } from '../src/lib/slipParser.ts';
+import {
+  isRecipientMatchAutoApprovable,
+  isRecipientMatchReviewable,
+  parseThaiSlipQrString,
+} from '../src/lib/slipParser.ts';
 import {
   applyAmountToTemplate,
   buildBillPaymentPayload,
@@ -47,6 +56,7 @@ test('parseThaiSlipPayload parses valid Thai bank ITMX Mini-QR', () => {
   assert.equal(serverParsed.isValidSlipQr, true);
   assert.equal(serverParsed.isPromptPayPaymentQr, false);
   assert.equal(serverParsed.bankCode, '014');
+  assert.equal(serverParsed.provider, 'SCB');
   assert.equal(serverParsed.transRef, '202611279988776655');
 
   assert.equal(clientParsed.qrDecoded, true);
@@ -234,12 +244,12 @@ test('ocrMatcher handles Thai/English keywords, tone-mark normalization, and tru
   const strongMatchWithoutRecipientLabel = 'SIRIROJ PANIT Student Council Suankularb 7573';
   const strongMatchPct = computeRecipientMatchPct(strongMatchWithoutRecipientLabel);
   assert.equal(strongMatchPct, 99);
-  assert.equal(isRecipientMatchConfirmed({ ocrMatchPct: strongMatchPct, ocrFailed: false }), true);
+  assert.equal(isRecipientMatchAutoApprovable({ ocrMatchPct: strongMatchPct, ocrFailed: false }), true);
 
   const genericRecipient = 'โอนเงิน ไปยัง ธนบุรี 45.00 บาท';
   assert.equal(computeRecipientMatchPct(genericRecipient), 25);
   assert.equal(computeRecipientMatchPct('รายการอาหาร ศิริโรจน์ 45.00 บาท'), 25);
-  assert.equal(computeRecipientMatchPct('โอนเงิน ไปยัง ศิริโรจน์ xxx-7573'), 50);
+  assert.equal(computeRecipientMatchPct('โอนเงิน ไปยัง ศิริโรจน์ xxx-7573'), 65);
   assert.equal(
     computeRecipientMatchPct('โอนเงิน ไปยัง ศิริโรจน์ xxx-7573 คณะกรรมการนักเรียน'),
     100,
@@ -256,19 +266,44 @@ test('ocrMatcher handles Thai/English keywords, tone-mark normalization, and tru
   assert.equal(hasRecipientMismatchEvidence('โอนเงิน ไปยัง ร้านอาหารตามสั่ง 45.00 บาท'), true);
 });
 
-test('client submission gate requires a confirmed recipient match', () => {
-  assert.equal(isRecipientMatchConfirmed(null), false);
-  assert.equal(isRecipientMatchConfirmed({ ocrMatchPct: 89, ocrFailed: false }), false);
-  assert.equal(isRecipientMatchConfirmed({ ocrMatchPct: 90, ocrFailed: false }), true);
-  assert.equal(isRecipientMatchConfirmed({ ocrMatchPct: 99, ocrFailed: false }), true);
-  assert.equal(isRecipientMatchConfirmed({ ocrMatchPct: 0, ocrFailed: true }), false);
-  assert.equal(isRecipientMatchConfirmed({ ocrMatchPct: 100, ocrFailed: false }), true);
+test('slip text fields parse across varied Thai bank and e-wallet wording', () => {
+  const kPlusSlip = [
+    'K PLUS',
+    'วันที่ทำรายการ 01/12/2026 13:15',
+    'โอนเงินสำเร็จ ไปยัง คณะกรรมการนักเรียน สวนกุหลาบ ศิริโรจน์ 7573',
+    'ยอดโอน THB 1,250.00',
+    'เลขที่รายการ TXN123456789',
+  ].join('\n');
+
+  assert.equal(parseOcrAmount(kPlusSlip), 1250);
+  assert.equal(extractSlipReference(kPlusSlip), 'TXN123456789');
+  assert.equal(extractSlipTimestamp(kPlusSlip), '01/12/2026 13:15');
+  assert.equal(extractSlipTimestamp('วันที่ 1 ธ.ค. 2569 13:15'), '1 ธ.ค. 2569 13:15');
+  assert.equal(extractSlipProvider(kPlusSlip), 'KBank');
+  assert.equal(extractSlipProvider('MAKE by KBank'), 'KBank');
+  assert.equal(extractSlipProvider('SCB EASY • ไทยพาณิชย์'), 'SCB');
+  assert.equal(extractSlipProvider('TrueMoney Wallet • ทรูมันนี่'), 'TrueMoney');
+  assert.equal(extractSlipProvider('ACME Bank transfer'), 'acme');
+  assert.equal(parseOcrAmount('ค่าธรรมเนียม 1.00 บาท\nAmount: THB ๕๐.๐๐'), 50);
 });
 
-test('decideVoteOutcome enforces verified, flagged, rejected, and strict recipient rules', () => {
+test('client uses continuous 51–69 review and 70–100 auto-approval thresholds', () => {
+  assert.equal(REVIEWABLE_MATCH_PCT, 51);
+  assert.equal(AUTO_APPROVE_MATCH_PCT, 70);
+  assert.equal(isRecipientMatchReviewable(null), false);
+  assert.equal(isRecipientMatchReviewable({ ocrMatchPct: 50, ocrFailed: false }), false);
+  assert.equal(isRecipientMatchReviewable({ ocrMatchPct: 51, ocrFailed: false }), true);
+  assert.equal(isRecipientMatchReviewable({ ocrMatchPct: 69, ocrFailed: false }), true);
+  assert.equal(isRecipientMatchReviewable({ ocrMatchPct: 70, ocrFailed: false }), true);
+  assert.equal(isRecipientMatchReviewable({ ocrMatchPct: 0, ocrFailed: true }), false);
+  assert.equal(isRecipientMatchAutoApprovable({ ocrMatchPct: 69, ocrFailed: false }), false);
+  assert.equal(isRecipientMatchAutoApprovable({ ocrMatchPct: 70, ocrFailed: false }), true);
+});
+
+test('decideVoteOutcome routes score boundaries and blocks all amount mismatches from auto-approval', () => {
   assert.deepEqual(
     decideVoteOutcome({
-      ocrMatchPct: 90,
+      ocrMatchPct: 70,
       ocrDetectedAmount: 50,
       serverTransRef: 'REF123',
       clientTransRef: 'REF123',
@@ -279,7 +314,7 @@ test('decideVoteOutcome enforces verified, flagged, rejected, and strict recipie
 
   assert.deepEqual(
     decideVoteOutcome({
-      ocrMatchPct: 99,
+      ocrMatchPct: 75,
       ocrDetectedAmount: 50,
       serverTransRef: 'REF123',
       clientTransRef: 'REF123',
@@ -290,7 +325,29 @@ test('decideVoteOutcome enforces verified, flagged, rejected, and strict recipie
 
   assert.deepEqual(
     decideVoteOutcome({
-      ocrMatchPct: 89,
+      ocrMatchPct: 69,
+      ocrDetectedAmount: 50,
+      serverTransRef: 'REF123',
+      clientTransRef: 'REF123',
+      expectedAmount: 50,
+    }),
+    { outcome: 'flagged', reviewReason: 'partial_match' },
+  );
+
+  assert.deepEqual(
+    decideVoteOutcome({
+      ocrMatchPct: 51,
+      ocrDetectedAmount: 50,
+      serverTransRef: 'REF123',
+      clientTransRef: 'REF123',
+      expectedAmount: 50,
+    }),
+    { outcome: 'flagged', reviewReason: 'partial_match' },
+  );
+
+  assert.deepEqual(
+    decideVoteOutcome({
+      ocrMatchPct: 50,
       ocrDetectedAmount: 50,
       serverTransRef: 'REF123',
       clientTransRef: 'REF123',
@@ -334,6 +391,62 @@ test('decideVoteOutcome enforces verified, flagged, rejected, and strict recipie
       expectedAmount: 50,
     }),
     { outcome: 'flagged', reviewReason: 'amount_low' },
+  );
+
+  assert.deepEqual(
+    decideVoteOutcome({
+      ocrMatchPct: 75,
+      ocrDetectedAmount: 49.99,
+      serverTransRef: 'REF123',
+      clientTransRef: 'REF123',
+      expectedAmount: 50,
+    }),
+    { outcome: 'flagged', reviewReason: 'amount_low' },
+  );
+
+  assert.deepEqual(
+    decideVoteOutcome({
+      ocrMatchPct: 75,
+      ocrDetectedAmount: 50.01,
+      serverTransRef: 'REF123',
+      clientTransRef: 'REF123',
+      expectedAmount: 50,
+    }),
+    { outcome: 'flagged', reviewReason: 'amount_mismatch' },
+  );
+
+  assert.deepEqual(
+    decideVoteOutcome({
+      ocrMatchPct: 75,
+      ocrDetectedAmount: 60,
+      serverTransRef: 'REF123',
+      clientTransRef: 'REF123',
+      expectedAmount: 50,
+    }),
+    { outcome: 'flagged', reviewReason: 'amount_mismatch' },
+  );
+
+  assert.deepEqual(
+    decideVoteOutcome({
+      ocrMatchPct: 75,
+      ocrDetectedAmount: 50,
+      amountSourceMismatch: true,
+      serverTransRef: 'REF123',
+      clientTransRef: 'REF123',
+      expectedAmount: 50,
+    }),
+    { outcome: 'flagged', reviewReason: 'amount_mismatch' },
+  );
+
+  assert.deepEqual(
+    decideVoteOutcome({
+      ocrMatchPct: 75,
+      ocrDetectedAmount: 50,
+      serverTransRef: 'REF456',
+      clientTransRef: 'REF123',
+      expectedAmount: 50,
+    }),
+    { outcome: 'flagged', reviewReason: 'ref_mismatch' },
   );
 
   // OCR failure cannot be sent to the review queue.

@@ -3,6 +3,7 @@ export interface ParsedSlipPayload {
   isPromptPayPaymentQr: boolean;
   transRef: string | null;
   bankCode: string | null;
+  provider?: string | null;
   decodedAmount: number | null;
   reason?: string;
 }
@@ -11,6 +12,23 @@ interface TlvTag {
   tag: string;
   value: string;
 }
+
+const BANK_PROVIDERS: Record<string, string> = {
+  '002': 'Bangkok Bank',
+  '004': 'KBank',
+  '006': 'Krungthai',
+  '011': 'ttb',
+  '014': 'SCB',
+  '017': 'Citi',
+  '022': 'CIMB',
+  '024': 'UOB',
+  '025': 'Krungsri',
+  '030': 'GSB',
+  '033': 'GHB',
+  '034': 'BAAC',
+  '069': 'KKP',
+  '073': 'LH Bank',
+};
 
 /**
  * Parse EMVCo / BOT TLV string (2-char tag + 2-char decimal length + value).
@@ -107,6 +125,7 @@ export function parseThaiSlipPayload(rawPayload: string | null | undefined): Par
         isPromptPayPaymentQr: false,
         transRef,
         bankCode,
+        provider: bankCode ? BANK_PROVIDERS[bankCode] ?? null : null,
         decodedAmount,
       };
     }

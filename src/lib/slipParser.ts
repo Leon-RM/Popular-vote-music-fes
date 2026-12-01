@@ -1,9 +1,9 @@
 import type { OcrReason } from '../types';
 import {
-  computeRecipientMatchPct,
-  hasRecipientMismatchEvidence,
-  MIN_RECIPIENT_MATCH_PCT,
-  parseOcrAmount,
+  AUTO_APPROVE_MATCH_PCT,
+  extractSlipTimestamp,
+  parseSlipOcrFields,
+  REVIEWABLE_MATCH_PCT,
 } from './ocrMatcher.ts';
 
 export interface OcrSlipResult {
@@ -12,13 +12,21 @@ export interface OcrSlipResult {
   ocrReason: OcrReason;
   ocrFailed: boolean;
   ocrRecipientMismatch: boolean;
+  ocrReference: string | null;
+  ocrTimestamp: string | null;
+  ocrProvider: string | null;
 }
 
-/** A recipient is confirmed only when OCR reaches the high-confidence threshold. */
-export function isRecipientMatchConfirmed(
+export function isRecipientMatchReviewable(
   result: Pick<OcrSlipResult, 'ocrMatchPct' | 'ocrFailed'> | null,
 ): boolean {
-  return result !== null && !result.ocrFailed && result.ocrMatchPct >= MIN_RECIPIENT_MATCH_PCT;
+  return result !== null && !result.ocrFailed && result.ocrMatchPct >= REVIEWABLE_MATCH_PCT;
+}
+
+export function isRecipientMatchAutoApprovable(
+  result: Pick<OcrSlipResult, 'ocrMatchPct' | 'ocrFailed'> | null,
+): boolean {
+  return result !== null && !result.ocrFailed && result.ocrMatchPct >= AUTO_APPROVE_MATCH_PCT;
 }
 
 export interface DecodedSlipResult {
@@ -28,6 +36,7 @@ export interface DecodedSlipResult {
   bankCode: string | null;
   decodedAmount: number | null;
   isPromptPayPaymentQr: boolean;
+  timestamp?: string | null;
   reason?: string;
 }
 
@@ -121,6 +130,7 @@ export function parseThaiSlipQrString(rawPayload: string): DecodedSlipResult {
         bankCode,
         decodedAmount,
         isPromptPayPaymentQr: false,
+        timestamp: extractSlipTimestamp(payload),
         reason: 'transfer_slip_qr',
       };
     }
@@ -325,21 +335,25 @@ export async function runOcrOnSlip(
         ocrReason: 'ocr_failed',
         ocrFailed: true,
         ocrRecipientMismatch: false,
+        ocrReference: null,
+        ocrTimestamp: null,
+        ocrProvider: null,
       };
     }
 
-    const ocrMatchPct = computeRecipientMatchPct(text);
-    const ocrDetectedAmount = parseOcrAmount(text);
-    const ocrRecipientMismatch = ocrMatchPct === 0 && hasRecipientMismatchEvidence(text);
+    const fields = parseSlipOcrFields(text);
+    const { matchPct: ocrMatchPct, amount: ocrDetectedAmount, recipientMismatch: ocrRecipientMismatch } = fields;
 
     let ocrReason: OcrReason;
     if (ocrRecipientMismatch) {
       ocrReason = 'no_match';
-    } else if (ocrMatchPct >= MIN_RECIPIENT_MATCH_PCT) {
+    } else if (ocrMatchPct >= REVIEWABLE_MATCH_PCT && ocrMatchPct < AUTO_APPROVE_MATCH_PCT) {
+      ocrReason = 'partial_match';
+    } else if (ocrMatchPct >= AUTO_APPROVE_MATCH_PCT) {
       if (ocrDetectedAmount === null) {
         ocrReason = 'amount_null';
-      } else if (ocrDetectedAmount < expectedAmountThb - 0.01) {
-        ocrReason = 'amount_low';
+      } else if (Math.round(ocrDetectedAmount * 100) !== Math.round(expectedAmountThb * 100)) {
+        ocrReason = ocrDetectedAmount < expectedAmountThb ? 'amount_low' : 'amount_mismatch';
       } else {
         ocrReason = 'ocr_verified';
       }
@@ -347,7 +361,16 @@ export async function runOcrOnSlip(
       ocrReason = 'partial_match';
     }
 
-    return { ocrMatchPct, ocrDetectedAmount, ocrReason, ocrFailed: false, ocrRecipientMismatch };
+    return {
+      ocrMatchPct,
+      ocrDetectedAmount,
+      ocrReason,
+      ocrFailed: false,
+      ocrRecipientMismatch,
+      ocrReference: fields.reference,
+      ocrTimestamp: fields.timestamp,
+      ocrProvider: fields.provider,
+    };
   } catch {
     return {
       ocrMatchPct: 0,
@@ -355,6 +378,9 @@ export async function runOcrOnSlip(
       ocrReason: 'ocr_failed',
       ocrFailed: true,
       ocrRecipientMismatch: false,
+      ocrReference: null,
+      ocrTimestamp: null,
+      ocrProvider: null,
     };
   }
 }

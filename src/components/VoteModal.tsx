@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import type { BandItem } from '../types';
 import { ROSE_PRICE_THB, downloadCanvasAsPng, getConfiguredPromptPayId, renderPromptPayQrToCanvas } from '../lib/promptpay';
+import { AUTO_APPROVE_MATCH_PCT } from '../lib/ocrMatcher';
 import {
   decodeSlipImageFile,
-  isRecipientMatchConfirmed,
+  isRecipientMatchAutoApprovable,
+  isRecipientMatchReviewable,
   runOcrOnSlip,
   type DecodedSlipResult,
   type OcrSlipResult,
@@ -142,13 +144,30 @@ export function VoteModal({ band, onClose, onVoteCompleted }: VoteModalProps) {
 
   const currentOcrStatus = (result: OcrSlipResult | null) => {
     if (!result) return '';
-    if (result.ocrFailed) return 'อ่านข้อมูลสลิปไม่ได้ กรุณาใช้ภาพที่ชัดเจน';
-    if (result.ocrRecipientMismatch) return 'บัญชีปลายทางไม่ตรง กรุณาใช้สลิปที่ถูกต้อง';
-    if (!isRecipientMatchConfirmed(result)) return 'ตรวจสอบบัญชีปลายทางไม่ได้ กรุณาใช้สลิปที่ถูกต้อง';
-    if (result.ocrDetectedAmount === null) return 'อ่านยอดเงินไม่ได้ กรุณาตรวจสอบสลิป';
-    if (result.ocrDetectedAmount < amountThb - 0.01) return 'ยอดเงินไม่ครบ กรุณาตรวจสอบยอดก่อนส่ง';
+    if (result.ocrFailed || result.ocrMatchPct <= 50) {
+      return result.ocrRecipientMismatch
+        ? 'บัญชีปลายทางไม่ตรง กรุณาใช้สลิปที่ถูกต้อง'
+        : 'ตรวจสอบชื่อบัญชีไม่ได้ กรุณาใช้สลิปที่ชัดเจน';
+    }
+    if (result.ocrMatchPct < AUTO_APPROVE_MATCH_PCT) return 'ต้องตรวจสอบเพิ่มเติม ระบบจะส่งให้เจ้าหน้าที่ตรวจสอบ';
+    const readAmount = result.ocrDetectedAmount ?? decodedSlip?.decodedAmount ?? null;
+    if (readAmount === null) return 'อ่านยอดเงินไม่ได้ ระบบจะส่งให้เจ้าหน้าที่ตรวจสอบ';
+    if (
+      result.ocrDetectedAmount !== null &&
+      decodedSlip?.decodedAmount !== null &&
+      decodedSlip?.decodedAmount !== undefined &&
+      Math.round(result.ocrDetectedAmount * 100) !== Math.round(decodedSlip.decodedAmount * 100)
+    ) {
+      return 'ยอดใน QR กับสลิปไม่ตรง ระบบจะส่งให้เจ้าหน้าที่ตรวจสอบ';
+    }
+    if (Math.round(readAmount * 100) !== Math.round(amountThb * 100)) {
+      return 'ยอดเงินไม่ตรง ระบบจะส่งให้เจ้าหน้าที่ตรวจสอบ';
+    }
     return 'ตรวจสอบสลิปแล้ว';
   };
+  const isAutoApprovalCandidate = (result: OcrSlipResult | null) =>
+    isRecipientMatchAutoApprovable(result) &&
+    currentOcrStatus(result) === 'ตรวจสอบสลิปแล้ว';
 
   const canSubmit =
     Boolean(slipFile) &&
@@ -159,7 +178,7 @@ export function VoteModal({ band, onClose, onVoteCompleted }: VoteModalProps) {
     !runningOcr &&
     !submitting &&
     !slipError &&
-    isRecipientMatchConfirmed(ocrResult);
+    isRecipientMatchReviewable(ocrResult);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -179,6 +198,9 @@ export function VoteModal({ band, onClose, onVoteCompleted }: VoteModalProps) {
           ocrDetectedAmount: ocrResult?.ocrDetectedAmount ?? null,
           ocrFailed: ocrResult?.ocrFailed ?? false,
           ocrRecipientMismatch: ocrResult?.ocrRecipientMismatch ?? false,
+          ocrReference: ocrResult?.ocrReference ?? '',
+          ocrTimestamp: ocrResult?.ocrTimestamp || decodedSlip?.timestamp || '',
+          ocrProvider: ocrResult?.ocrProvider ?? '',
           ocrReason: currentOcrStatus(ocrResult),
         }),
       });
@@ -384,9 +406,18 @@ export function VoteModal({ band, onClose, onVoteCompleted }: VoteModalProps) {
                             🔎 กำลังอ่านชื่อบัญชีและยอดเงิน (OCR)...
                           </p>
                         ) : ocrResult && !slipError ? (
-                          <p className="text-[11px] font-bold" style={{ color: isRecipientMatchConfirmed(ocrResult) ? '#15803d' : '#dc2626' }}>
+                          <p className="text-[11px] font-bold" style={{
+                            color: isAutoApprovalCandidate(ocrResult)
+                              ? '#15803d'
+                              : isRecipientMatchReviewable(ocrResult)
+                                ? '#b45309'
+                                : '#dc2626',
+                          }}>
                             {currentOcrStatus(ocrResult)}
-                            {ocrResult.ocrDetectedAmount !== null ? ` • ยอด ${ocrResult.ocrDetectedAmount.toLocaleString('th-TH')} ฿` : ''}
+                            {(ocrResult.ocrDetectedAmount ?? decodedSlip?.decodedAmount) !== null &&
+                              (ocrResult.ocrDetectedAmount ?? decodedSlip?.decodedAmount) !== undefined
+                              ? ` • ยอด ${Number(ocrResult.ocrDetectedAmount ?? decodedSlip?.decodedAmount).toLocaleString('th-TH')} ฿`
+                              : ''}
                           </p>
                         ) : null}
                       </div>

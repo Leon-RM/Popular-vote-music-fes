@@ -36,6 +36,7 @@ export type OcrReason =
   | 'partial_match'
   | 'no_match'
   | 'amount_low'
+  | 'amount_mismatch'
   | 'amount_null'
   | 'ocr_failed'
   | 'promptpay_qr'
