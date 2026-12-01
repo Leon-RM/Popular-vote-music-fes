@@ -1,18 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { BandItem, ScoresResponse } from '../types';
+import type { BandItem, PublicEventInfo } from '../types';
 import { useTheme } from '../lib/theme';
 import { ThemeToggle } from '../components/ThemeToggle';
 import { VoteModal } from '../components/VoteModal';
 import {
-  PixelCrownIcon,
   PixelMusicNoteIcon,
-  PixelRefreshIcon,
   PixelRoseIcon,
 } from '../components/PixelIcons';
 
-function formatThaiTime(d: Date) {
-  return d.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
-}
 function formatThaiDateTime(iso: string | null) {
   if (!iso) return null;
   const ms = Date.parse(iso);
@@ -20,37 +15,35 @@ function formatThaiDateTime(iso: string | null) {
   return new Date(ms).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short' });
 }
 
-const RANK_BLOCK = ['rank-1','rank-2','rank-3','rank-n'];
+interface AudienceData {
+  event: PublicEventInfo;
+  bands: Array<Omit<BandItem, 'total_roses'>>;
+}
 
 export function AudiencePage() {
   const { theme, toggleTheme } = useTheme();
-  const [data, setData] = useState<ScoresResponse | null>(null);
+  const [data, setData] = useState<AudienceData | null>(null);
   const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [lastUpdatedText, setLastUpdatedText] = useState('--:--:--');
-  const [selectedBand, setSelectedBand] = useState<BandItem | null>(null);
+  const [selectedBand, setSelectedBand] = useState<Pick<BandItem, 'id' | 'name' | 'image_url'> | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
-  const fetchScores = useCallback(async (isManual = false) => {
-    if (isManual) setRefreshing(true);
+  const fetchAudienceData = useCallback(async () => {
     setError(null);
     try {
-      const res = await fetch('/api/scores');
+      const res = await fetch('/api/scores?audience=1', { cache: 'no-store' });
       if (!res.ok) throw new Error();
-      const json = (await res.json()) as ScoresResponse;
+      const json = (await res.json()) as AudienceData;
       setData(json);
-      setLastUpdatedText(formatThaiTime(new Date()));
-    } catch { setError('ไม่สามารถโหลดข้อมูลคะแนนได้ กรุณากดรีเฟรชใหม่อีกครั้ง'); }
-    finally { setLoading(false); setRefreshing(false); }
+    } catch { setError('ไม่สามารถโหลดข้อมูลกิจกรรมได้'); }
+    finally { setLoading(false); }
   }, []);
 
-  useEffect(() => { void fetchScores(false); }, [fetchScores]);
+  useEffect(() => { void fetchAudienceData(); }, [fetchAudienceData]);
 
   const status = data?.event.status ?? 'waiting';
   const eventTitle = data?.event.event_title ?? 'โหวตวงดนตรีขวัญใจมหาชน';
   const bands = data?.bands ?? [];
-  const totalRoses = bands.reduce((s, b) => s + Number(b.total_roses ?? 0), 0);
   const opensAtLabel = formatThaiDateTime(data?.event.opens_at ?? null);
 
   return (
@@ -88,8 +81,6 @@ export function AudiencePage() {
       {error && (
         <div className="px-card p-3 border-red-500 flex items-center justify-between gap-2 bg-red-50 dark:bg-red-950/50">
           <span className="text-red-700 dark:text-red-300 text-xs font-bold">{error}</span>
-          <button type="button" onClick={() => void fetchScores(true)}
-            className="px-btn px-btn-white min-h-[44px] px-3 text-xs">ลองใหม่</button>
         </div>
       )}
 
@@ -125,12 +116,6 @@ export function AudiencePage() {
               </div>
             )}
 
-            <button type="button" onClick={() => void fetchScores(true)} disabled={refreshing}
-              className="px-btn px-btn-blue w-full min-h-[44px] text-sm flex items-center justify-center gap-2">
-              <PixelRefreshIcon size={15} />
-              {refreshing ? 'กำลังเช็กสถานะ...' : 'เช็กสถานะ / รีเฟรช'}
-            </button>
-            <p className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>อัปเดตล่าสุดเมื่อ {lastUpdatedText}</p>
           </section>
 
           {/* Preview list */}
@@ -161,27 +146,15 @@ export function AudiencePage() {
             </span>
             <h2 className="font-pixel text-[15px]">ผลโหวต Popular Vote 🎉</h2>
             <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>
-              รวม {totalRoses.toLocaleString('th-TH')} ดอก • ขอบคุณทุกแรงเชียร์ 💖
+              ขอบคุณทุกแรงเชียร์ 💖
             </p>
-            <button type="button" onClick={() => void fetchScores(true)} disabled={refreshing}
-              className="px-btn px-btn-blue w-full min-h-[44px] text-sm flex items-center justify-center gap-2">
-              <PixelRefreshIcon size={15} />
-              {refreshing ? 'กำลังโหลด...' : 'รีเฟรชผลคะแนนสุดท้าย'}
-            </button>
-            <p className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>อัปเดตล่าสุดเมื่อ {lastUpdatedText}</p>
           </section>
 
           <div className="flex flex-col gap-3">
-            {bands.map((band, idx) => {
-              const rank = idx + 1;
-              const rankClass = RANK_BLOCK[Math.min(idx, RANK_BLOCK.length - 1)];
+            {bands.map((band) => {
               return (
                 <div key={band.id} className="px-card overflow-hidden">
                   <div className="p-3 flex items-center gap-3">
-                    <div className={`w-9 h-9 border-[3px] border-[var(--border)] flex items-center justify-center shrink-0 ${rankClass}`}
-                      style={{ boxShadow: '3px 3px 0 var(--shadow)' }}>
-                      {rank === 1 ? <PixelCrownIcon size={20} /> : <span className="font-pixel text-[12px]">{rank}</span>}
-                    </div>
                     <img src={band.image_url || '/bands/band-1.svg'} alt={band.name}
                       className="w-12 h-12 border-[3px] border-[var(--border)] object-cover shrink-0 bg-white"
                       style={{ boxShadow: '2px 2px 0 var(--shadow)' }} />
@@ -189,12 +162,6 @@ export function AudiencePage() {
                       <div className="min-w-0">
                         <p className="font-bold text-[14px] truncate">{band.name}</p>
                         {band.tagline && <p className="text-[11px] truncate" style={{ color: 'var(--ink-muted)' }}>{band.tagline}</p>}
-                      </div>
-                      <div className="text-right shrink-0">
-                        <div className="flex items-center justify-end gap-1.5 font-pixel font-bold text-[17px]" style={{ color: 'var(--pink-deep)' }}>
-                          <PixelRoseIcon size={18} />{band.total_roses.toLocaleString('th-TH')}
-                        </div>
-                        <span className="text-[10px] font-semibold" style={{ color: 'var(--ink-muted)' }}>ดอก</span>
                       </div>
                     </div>
                   </div>
@@ -216,22 +183,9 @@ export function AudiencePage() {
               </span>
               <div className="min-w-0">
                 <p className="text-[12px] font-bold">🌹 กำลังเปิดโหวต!</p>
-                <p className="text-[10px]" style={{ color: 'var(--ink-muted)' }}>อัปเดต {lastUpdatedText}</p>
               </div>
             </div>
-            <button type="button" onClick={() => void fetchScores(true)} disabled={refreshing}
-              className="px-btn px-btn-white min-h-[44px] px-3 text-xs flex items-center gap-1.5 shrink-0">
-              <PixelRefreshIcon size={14} />{refreshing ? 'กำลังอัปเดต...' : 'รีเฟรช'}
-            </button>
           </section>
-
-          {/* Total strip */}
-          <div className="px-card-pink p-2.5 flex items-center justify-between gap-2">
-            <span className="text-xs font-bold">รวมดอกกุหลาบทั้งหมด</span>
-            <div className="flex items-center gap-1.5 font-pixel font-bold text-[15px]" style={{ color: 'var(--pink-deep)' }}>
-              <PixelRoseIcon size={18} />{totalRoses.toLocaleString('th-TH')} ดอก
-            </div>
-          </div>
 
           {/* Band cards — 2-column grid */}
           <div className="grid grid-cols-2 gap-2.5">
@@ -258,16 +212,6 @@ export function AudiencePage() {
                       )}
                     </div>
 
-                    <div className="px-inset px-2 py-1.5 flex items-center justify-between gap-1">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <PixelRoseIcon size={24} />
-                        <span className="font-pixel font-bold text-[16px] truncate" style={{ color: 'var(--pink-deep)' }}>
-                          {band.total_roses.toLocaleString('th-TH')}
-                        </span>
-                      </div>
-                      <span className="text-[10px] font-bold shrink-0" style={{ color: 'var(--ink-muted)' }}>ดอก</span>
-                    </div>
-
                     <button type="button" onClick={() => setSelectedBand(band)}
                       className={`px-btn ${btnBg} w-full min-h-[42px] px-2 text-xs flex items-center justify-center gap-1.5`}>
                       <PixelRoseIcon size={20} />
@@ -284,7 +228,7 @@ export function AudiencePage() {
       {selectedBand && (
         <VoteModal band={selectedBand}
           onClose={() => setSelectedBand(null)}
-          onVoteCompleted={(r) => { if (r.message) setToast(r.message); void fetchScores(false); }} />
+          onVoteCompleted={(r) => { if (r.message) setToast(r.message); }} />
       )}
 
       {/* ════════ FOOTER ════════ */}
@@ -297,6 +241,10 @@ export function AudiencePage() {
             Made by <span className="font-bold text-[var(--ink)]">Ratthabhumin Muangham (Leon)</span>
           </div>
           <div>
+            <span className="font-pixel text-[10px] px-2 py-0.5 border-[2px] border-[var(--border)] bg-[#FFE08A] text-[#1E1630] font-bold inline-block mr-1"
+              style={{ boxShadow: '2px 2px 0 var(--shadow)' }}>
+              SC69
+            </span>
             <span className="font-pixel text-[10px] px-2 py-0.5 border-[2px] border-[var(--border)] bg-[#8EE2F8] text-[#1E1630] font-bold inline-block"
               style={{ boxShadow: '2px 2px 0 var(--shadow)' }}>
               SKT 14

@@ -33,6 +33,7 @@ export function StagePage() {
   const [input, setInput] = useState('');
   const [err, setErr] = useState<string | null>(null);
   const [data, setData] = useState<ScoresResponse | null>(null);
+  const [scoresVisible, setScoresVisible] = useState(true);
   const [ts, setTs] = useState('--:--:--');
   const qrRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -122,6 +123,9 @@ export function StagePage() {
 
   const bands = data?.bands ?? [];
   const totalR = bands.reduce((s, b) => s + b.total_roses, 0);
+  const displayedBands = scoresVisible
+    ? bands
+    : [...bands].sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name));
   const status = data?.event.status ?? 'waiting';
   const statusCfg = {
     open:    { text: '🌸 กำลังเปิดโหวต',   bg: '#FF4D8D', color: '#1E1630' },
@@ -144,7 +148,10 @@ export function StagePage() {
               {data?.event.event_title ?? 'โหวตวงดนตรีขวัญใจมหาชน'}
             </h1>
             <p className="text-xs" style={{ color: '#CDEFFB' }}>
-              รวม <span className="font-pixel" style={{ color: '#FFA6BE' }}>{totalR.toLocaleString('th-TH')}</span> ดอก • อัปเดต {ts}
+              {scoresVisible
+                ? <>รวม <span className="font-pixel" style={{ color: '#FFA6BE' }}>{totalR.toLocaleString('th-TH')}</span> ดอก • </>
+                : 'คะแนนถูกซ่อน • '}
+              อัปเดต {ts}
             </p>
           </div>
         </div>
@@ -158,30 +165,38 @@ export function StagePage() {
             style={{ border: '2px solid #8EE2F8', background: '#132844', color: '#8EE2F8', borderRadius: 0, fontWeight: 700, cursor: 'pointer', padding: '6px 10px', fontSize: '11px' }}>
             {isGreen ? '🌙 พื้นหลังมืด' : '🟩 Chroma Green'}
           </button>
+          <button type="button"
+            onClick={() => setScoresVisible((visible) => !visible)}
+            aria-pressed={!scoresVisible}
+            style={{ border: '2px solid #8EE2F8', background: scoresVisible ? '#132844' : '#FFA6BE', color: scoresVisible ? '#8EE2F8' : '#1E1630', borderRadius: 0, fontWeight: 700, cursor: 'pointer', padding: '6px 10px', fontSize: '11px' }}>
+            {scoresVisible ? 'ซ่อนคะแนน' : 'แสดงคะแนน'}
+          </button>
         </div>
       </header>
 
       {/* Compact Landscape Scoreboard + QR */}
       <div className="w-full flex-1 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_clamp(220px,22vw,280px)] gap-3 items-start">
 
-        <section aria-label="อันดับคะแนนวงดนตรี" className="space-y-3">
-          {bands.map((band, idx) => {
-            const isLeader = idx === 0 && band.total_roses > 0;
+        <section aria-label={scoresVisible ? 'อันดับคะแนนวงดนตรี' : 'รายชื่อวงดนตรี'} className="space-y-3">
+          {displayedBands.map((band, idx) => {
+            const isLeader = scoresVisible && idx === 0 && band.total_roses > 0;
 
             return (
               <div
                 key={band.id}
                 className="flex min-w-0 items-center gap-3"
               >
-                <div
-                  className="flex shrink-0 items-center gap-1 border px-2 py-1"
-                  style={{ background: 'rgba(29, 23, 51, 0.82)', borderColor: 'rgba(255, 166, 190, 0.7)' }}
-                >
-                  <PixelRoseIcon size={17} />
-                  <span className="font-pixel text-sm sm:text-base font-bold" style={{ color: '#FFA6BE', textShadow: '1px 1px 0 #070412' }}>
-                    <AnimatedCounter value={band.total_roses} />
-                  </span>
-                </div>
+                {scoresVisible && (
+                  <div
+                    className="flex shrink-0 items-center gap-1 border px-2 py-1"
+                    style={{ background: 'rgba(29, 23, 51, 0.82)', borderColor: 'rgba(255, 166, 190, 0.7)' }}
+                  >
+                    <PixelRoseIcon size={17} />
+                    <span className="font-pixel text-sm sm:text-base font-bold" style={{ color: '#FFA6BE', textShadow: '1px 1px 0 #070412' }}>
+                      <AnimatedCounter value={band.total_roses} />
+                    </span>
+                  </div>
+                )}
 
                 <img
                   src={band.image_url || '/bands/band-1.svg'}

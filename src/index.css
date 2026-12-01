@@ -16,6 +16,7 @@
     --ink-muted:   #5B5070;
     --border:      #251B3A;
     --shadow:      #251B3A;
+    --button-highlight: transparent;
 
     /* School Colors: Light Pink + Light Blue (Calm, Readable Pairings) */
     --pink:        #FFA6BE;
@@ -42,6 +43,7 @@
     --ink-muted:   #C4BDD8;
     --border:      #6ED3F5;
     --shadow:      #070412;
+    --button-highlight: #D8D5DF;
 
     --pink:        #FF9AB4;
     --pink-deep:   #FF9EBB;
@@ -135,7 +137,7 @@
 .px-btn,
 .pixel-btn {
   border: 3px solid var(--border);
-  box-shadow: 4px 4px 0 var(--shadow);
+  box-shadow: 4px 4px 0 var(--shadow), 7px 7px 0 var(--button-highlight);
   border-radius: 0;
   font-weight: 700;
   cursor: pointer;
@@ -143,16 +145,21 @@
   user-select: none;
 }
 
+.dark .px-btn,
+.dark .pixel-btn {
+  border-color: #D8D5DF;
+}
+
 .px-btn:hover:not(:disabled),
 .pixel-btn:hover:not(:disabled) {
   transform: translate(-1px, -1px);
-  box-shadow: 5px 5px 0 var(--shadow);
+  box-shadow: 5px 5px 0 var(--shadow), 8px 8px 0 var(--button-highlight);
 }
 
 .px-btn:active:not(:disabled),
 .pixel-btn:active:not(:disabled) {
   transform: translate(3px, 3px);
-  box-shadow: 1px 1px 0 var(--shadow);
+  box-shadow: 1px 1px 0 var(--shadow), 4px 4px 0 var(--button-highlight);
 }
 
 .px-btn:disabled,

@@ -14,6 +14,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   // Vercel Hobby CDN caching: fast edge responses + near-zero Fluid Active CPU
   res.setHeader('Cache-Control', 'public, s-maxage=2, stale-while-revalidate=5');
+  const audienceOnly = req.query.audience === '1';
 
   try {
     const supabase = getSupabaseAdmin();
@@ -52,28 +53,43 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       tagline: string | null;
       image_url: string | null;
       sort_order: number;
-      total_roses: number | string;
+      total_roses?: number | string;
     }> = [];
 
     if (rawEvent.id > 0) {
-      let bandsRes = await supabase
-        .from('bands')
-        .select('id, name, tagline, image_url, sort_order, total_roses')
-        .eq('event_id', rawEvent.id)
-        .eq('is_active', true)
-        .order('total_roses', { ascending: false })
-        .order('sort_order', { ascending: true })
-        .order('name', { ascending: true });
+      let bandsRes = audienceOnly
+        ? await supabase
+            .from('bands')
+            .select('id, name, tagline, image_url, sort_order')
+            .eq('event_id', rawEvent.id)
+            .eq('is_active', true)
+            .order('sort_order', { ascending: true })
+            .order('name', { ascending: true })
+        : await supabase
+            .from('bands')
+            .select('id, name, tagline, image_url, sort_order, total_roses')
+            .eq('event_id', rawEvent.id)
+            .eq('is_active', true)
+            .order('total_roses', { ascending: false })
+            .order('sort_order', { ascending: true })
+            .order('name', { ascending: true });
 
       // Fallback if event_id column not yet migrated
       if (bandsRes.error && (bandsRes.error.code === '42703' || bandsRes.error.message?.includes('event_id'))) {
-        bandsRes = await supabase
-          .from('bands')
-          .select('id, name, tagline, image_url, sort_order, total_roses')
-          .eq('is_active', true)
-          .order('total_roses', { ascending: false })
-          .order('sort_order', { ascending: true })
-          .order('name', { ascending: true });
+        bandsRes = audienceOnly
+          ? await supabase
+              .from('bands')
+              .select('id, name, tagline, image_url, sort_order')
+              .eq('is_active', true)
+              .order('sort_order', { ascending: true })
+              .order('name', { ascending: true })
+          : await supabase
+              .from('bands')
+              .select('id, name, tagline, image_url, sort_order, total_roses')
+              .eq('is_active', true)
+              .order('total_roses', { ascending: false })
+              .order('sort_order', { ascending: true })
+              .order('name', { ascending: true });
       }
 
       if (bandsRes.error) {
@@ -89,7 +105,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     const bands = bandsData.map((band) => ({
       ...band,
-      total_roses: Number(band.total_roses ?? 0),
+      ...(audienceOnly ? {} : { total_roses: Number(band.total_roses ?? 0) }),
     }));
 
     return res.status(200).json({

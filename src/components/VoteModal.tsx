@@ -13,7 +13,7 @@ import {
 import { PixelArrowDownIcon, PixelRoseIcon } from './PixelIcons';
 
 interface VoteModalProps {
-  band: BandItem;
+  band: Pick<BandItem, 'id' | 'name' | 'image_url'>;
   onClose: () => void;
   onVoteCompleted: (result: { status: 'verified' | 'flagged'; message: string }) => void;
 }

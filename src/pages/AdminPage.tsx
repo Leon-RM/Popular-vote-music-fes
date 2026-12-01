@@ -56,9 +56,9 @@ function getThaiReasonLabel(vote: VoteRecord): string {
   }
 }
 
-function getReviewDiagnosticLabel(vote: VoteRecord): string {
+function getReviewDiagnosticLines(vote: VoteRecord): string[] {
   const reasonParts = vote.review_reason?.split('|') ?? [];
-  if (reasonParts.length < 2) return '';
+  if (reasonParts.length < 2) return [];
   const fields = new Map(
     reasonParts.slice(1)
       .map((part) => {
@@ -83,15 +83,14 @@ function getReviewDiagnosticLabel(vote: VoteRecord): string {
   const details: string[] = [];
 
   if (readAmount && readAmount !== '?') {
-    details.push(`คาดหวัง ${vote.amount_thb} ฿ / อ่านได้ ${readAmount} ฿`);
+    details.push(`คาดหวัง (Expect) ${vote.amount_thb} ฿ : อ่านได้ (Read) ${readAmount} ฿`);
   } else {
-    details.push(`คาดหวัง ${vote.amount_thb} ฿ / อ่านยอดไม่ได้`);
+    details.push(`คาดหวัง (Expect) ${vote.amount_thb} ฿ : อ่านยอดไม่ได้ (Read unavailable)`);
   }
   if (expectedReceiver) {
+    details.push(`คาดหวังบัญชี (Expect): ${expectedReceiver}`);
     details.push(
-      readReceiver && readReceiver !== '?'
-        ? `บัญชีคาดหวัง ${expectedReceiver} / อ่านได้ ${readReceiver}`
-        : `บัญชีคาดหวัง ${expectedReceiver} / อ่านไม่ชัด`,
+      `อ่านได้บัญชี (Read): ${readReceiver && readReceiver !== '?' ? readReceiver : 'ไม่ชัด (unclear)'}`,
     );
   }
   if (
@@ -109,7 +108,7 @@ function getReviewDiagnosticLabel(vote: VoteRecord): string {
   if (provider && provider !== '?') details.push(`แอป ${provider}`);
   if (qrProvider && qrProvider !== '?' && qrProvider !== provider) details.push(`QR ${qrProvider}`);
   if (timestamp && timestamp !== '?') details.push(`เวลา ${timestamp}`);
-  return details.join(' • ');
+  return details;
 }
 import { useTheme } from '../lib/theme';
 import { ThemeToggle } from '../components/ThemeToggle';
@@ -147,6 +146,9 @@ export function AdminPage() {
   const [overview, setOverview] = useState<AdminOverviewResponse | null>(null);
   const [statusFilter, setStatusFilter] = useState<'all' | VoteStatus>('all');
   const [loading, setLoading] = useState(false);
+  const [processingVoteIds, setProcessingVoteIds] = useState<Set<string>>(() => new Set());
+  const [pendingActions, setPendingActions] = useState<Set<string>>(() => new Set());
+  const processingVoteIdsRef = useRef(new Set<string>());
   const [banner, setBanner] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
   // Event form state
@@ -176,6 +178,25 @@ export function AdminPage() {
   const [newEventTitle, setNewEventTitle] = useState('');
   const [confirmArchive, setConfirmArchive] = useState(false);
 
+  const runPendingAction = async (key: string, action: () => Promise<void>) => {
+    if (pendingActions.has(key)) return;
+    setPendingActions((current) => new Set(current).add(key));
+    try {
+      await action();
+    } catch (error) {
+      setBanner({
+        kind: 'err',
+        text: error instanceof Error ? error.message : 'เกิดข้อผิดพลาดในการดำเนินการ',
+      });
+    } finally {
+      setPendingActions((current) => {
+        const next = new Set(current);
+        next.delete(key);
+        return next;
+      });
+    }
+  };
+
   const fetchOverview = useCallback(
     async (code: string, filter: 'all' | VoteStatus, eventId: number | null = viewingEventId) => {
       setLoading(true);
@@ -184,6 +205,7 @@ export function AdminPage() {
         if (eventId !== null) qs.set('eventId', String(eventId));
         const res = await fetch(`/api/admin/overview?${qs.toString()}`, {
           headers: { 'x-admin-passcode': code },
+          cache: 'no-store',
         });
         if (res.status === 401) {
           try {
@@ -328,21 +350,69 @@ export function AdminPage() {
   };
 
   const handleModerateVote = async (voteId: string, action: 'approve' | 'reject') => {
-    const res = await fetch('/api/admin/votes', {
-      method: 'PATCH',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-admin-passcode': passcode,
-      },
-      body: JSON.stringify({ voteId, action }),
-    });
-    const data = (await res.json()) as { message?: string; error?: string };
-    if (!res.ok) {
-      setBanner({ kind: 'err', text: data.error || 'ดำเนินการไม่สำเร็จ' });
-      return;
+    const vote = overview?.votes.find((item) => item.id === voteId);
+    if (!vote || processingVoteIdsRef.current.has(voteId)) return;
+    const previousStatus = vote.status;
+    const nextStatus: VoteStatus = action === 'approve' ? 'verified' : 'rejected';
+    const applyStatus = (from: VoteStatus, to: VoteStatus) => {
+      setOverview((current) => {
+        if (!current) return current;
+        const votes = current.votes.map((item) => item.id === voteId ? { ...item, status: to } : item);
+        const summary = { ...current.summary };
+        const adjustCount = (status: VoteStatus, amount: number) => {
+          if (status === 'verified') summary.verifiedCount += amount;
+          else if (status === 'flagged') summary.flaggedCount += amount;
+          else summary.rejectedCount += amount;
+        };
+        adjustCount(from, -1);
+        adjustCount(to, 1);
+        if (from === 'verified') {
+          summary.verifiedRoses -= vote.roses;
+          summary.verifiedThb -= vote.amount_thb;
+        }
+        if (to === 'verified') {
+          summary.verifiedRoses += vote.roses;
+          summary.verifiedThb += vote.amount_thb;
+        }
+        return { ...current, votes, summary };
+      });
+    };
+
+    processingVoteIdsRef.current.add(voteId);
+    setProcessingVoteIds((current) => new Set(current).add(voteId));
+    applyStatus(previousStatus, nextStatus);
+    try {
+      const res = await fetch('/api/admin/votes', {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-admin-passcode': passcode,
+        },
+        body: JSON.stringify({ voteId, action }),
+      });
+      const data = (await res.json()) as { message?: string; error?: string };
+      if (!res.ok) {
+        applyStatus(nextStatus, previousStatus);
+        setBanner({ kind: 'err', text: data.error || 'ดำเนินการไม่สำเร็จ' });
+        return;
+      }
+      if (statusFilter !== 'all' && nextStatus !== statusFilter) {
+        setOverview((current) => current
+          ? { ...current, votes: current.votes.filter((item) => item.id !== voteId) }
+          : current);
+      }
+      setBanner({ kind: 'ok', text: data.message || 'อัปเดตรายการเรียบร้อยแล้ว' });
+    } catch {
+      applyStatus(nextStatus, previousStatus);
+      setBanner({ kind: 'err', text: 'เกิดข้อผิดพลาดในการเชื่อมต่อ กรุณาลองใหม่' });
+    } finally {
+      processingVoteIdsRef.current.delete(voteId);
+      setProcessingVoteIds((current) => {
+        const next = new Set(current);
+        next.delete(voteId);
+        return next;
+      });
     }
-    setBanner({ kind: 'ok', text: data.message || 'อัปเดตรายการเรียบร้อยแล้ว' });
-    await fetchOverview(passcode, statusFilter);
   };
 
   const handleExportCsv = async () => {
@@ -558,10 +628,11 @@ export function AdminPage() {
             type="button"
             onClick={() => void fetchOverview(passcode, statusFilter)}
             disabled={loading}
+            aria-busy={loading}
             className="pixel-btn min-h-[44px] px-3 bg-[var(--bg-card-alt)] text-xs font-bold flex items-center gap-1.5"
           >
             <PixelRefreshIcon size={15} />
-            <span>รีเฟรช</span>
+            <span>{loading ? 'กำลังรีเฟรช...' : 'รีเฟรช'}</span>
           </button>
           <ThemeToggle theme={theme} onToggle={toggleTheme} />
           <button
@@ -652,10 +723,11 @@ export function AdminPage() {
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() => void handleArchiveEvent()}
+                    onClick={() => void runPendingAction('archive-event', handleArchiveEvent)}
+                    disabled={pendingActions.has('archive-event')}
                     className="pixel-btn min-h-[40px] px-3 bg-[#FFD166] text-[#1A0B2E] text-xs font-bold"
                   >
-                    ยืนยันเก็บเข้าคลัง
+                    {pendingActions.has('archive-event') ? 'กำลังเก็บเข้าคลัง...' : 'ยืนยันเก็บเข้าคลัง'}
                   </button>
                   <button
                     type="button"
@@ -684,12 +756,15 @@ export function AdminPage() {
                     <button
                       key={item.key}
                       type="button"
-                      onClick={() => void updateEventSettings(item.key)}
+                      onClick={() => void runPendingAction(`event-${item.key}`, () => updateEventSettings(item.key))}
+                      disabled={pendingActions.has(`event-${item.key}`)}
                       className={`pixel-btn min-h-[44px] text-xs sm:text-sm font-bold ${
                         active ? `${item.bg} text-[#231942]` : 'bg-[var(--bg-card-alt)]'
                       }`}
                     >
-                      {active ? `✓ ${item.label}` : item.label}
+                      {pendingActions.has(`event-${item.key}`)
+                        ? 'กำลังบันทึก...'
+                        : active ? `✓ ${item.label}` : item.label}
                     </button>
                   );
                 })}
@@ -705,10 +780,11 @@ export function AdminPage() {
                 />
                 <button
                   type="button"
-                  onClick={() => void updateEventSettings()}
+                  onClick={() => void runPendingAction('event-title', () => updateEventSettings())}
+                  disabled={pendingActions.has('event-title')}
                   className="pixel-btn min-h-[44px] px-4 bg-[#A8E6FF] text-[#231942] text-xs font-bold shrink-0"
                 >
-                  บันทึกชื่อกิจกรรม
+                  {pendingActions.has('event-title') ? 'กำลังบันทึก...' : 'บันทึกชื่อกิจกรรม'}
                 </button>
               </div>
 
@@ -868,7 +944,10 @@ export function AdminPage() {
       {/* Cash / Booth Mode */}
       <section className="pixel-card p-4 space-y-3">
         <h2 className="text-base font-bold">2. เพิ่มคะแนนหน้างาน (เงินสด / บูธ)</h2>
-        <form onSubmit={handleAddCashVote} className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+        <form onSubmit={(e) => {
+          e.preventDefault();
+          void runPendingAction('cash-vote', () => handleAddCashVote(e));
+        }} className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
           <select
             value={cashBandId}
             onChange={(e) => setCashBandId(e.target.value)}
@@ -898,9 +977,10 @@ export function AdminPage() {
           />
           <button
             type="submit"
+            disabled={pendingActions.has('cash-vote')}
             className="pixel-btn min-h-[44px] bg-[#72EFDD] text-[#231942] font-bold text-xs sm:text-sm"
           >
-            + เพิ่มคะแนนหน้างาน
+            {pendingActions.has('cash-vote') ? 'กำลังเพิ่ม...' : '+ เพิ่มคะแนนหน้างาน'}
           </button>
         </form>
       </section>
@@ -976,7 +1056,7 @@ export function AdminPage() {
                   const amountMismatch =
                     vote.ocr_detected_amount !== null &&
                     Math.round(vote.ocr_detected_amount * 100) !== Math.round(vote.amount_thb * 100);
-                  const diagnosticLabel = getReviewDiagnosticLabel(vote);
+                  const diagnosticLines = getReviewDiagnosticLines(vote);
 
                   return (
                     <tr
@@ -1010,8 +1090,8 @@ export function AdminPage() {
                           </p>
                         )}
                       </td>
-                      <td className="py-2 pr-2 whitespace-nowrap">
-                        <div className="flex flex-col items-start gap-1">
+                      <td className="py-2 pr-2 align-top">
+                        <div className="flex min-w-[220px] max-w-[340px] flex-col items-start gap-1 whitespace-normal">
                           <span className={`px-1.5 py-0.5 border border-[var(--border)] font-bold text-[10px] ${pctClass}`}>
                             {pct !== null ? `ตรง ${pct}%` : '–'}
                           </span>
@@ -1019,12 +1099,11 @@ export function AdminPage() {
                             {getThaiReasonLabel(vote)}
                           </span>
                           {vote.status === 'flagged' && (
-                            <span
-                              className="max-w-[260px] text-[9px] leading-tight text-[var(--ink-muted)]"
-                              title={diagnosticLabel}
-                            >
-                              {diagnosticLabel}
-                            </span>
+                            <div className="w-full space-y-0.5 break-words text-[10px] leading-snug text-[var(--ink-muted)]">
+                              {diagnosticLines.map((line, index) => (
+                                <p key={`${vote.id}-diagnostic-${index}`}>{line}</p>
+                              ))}
+                            </div>
                           )}
                         </div>
                       </td>
@@ -1046,7 +1125,11 @@ export function AdminPage() {
                         </span>
                       </td>
                       <td className="py-2 text-right whitespace-nowrap space-x-1.5">
-                        {vote.status !== 'verified' && (
+                        {processingVoteIds.has(vote.id) ? (
+                          <span className="text-xs font-bold text-[var(--ink-muted)]" role="status">
+                            กำลังบันทึก...
+                          </span>
+                        ) : vote.status !== 'verified' && (
                           <button
                             type="button"
                             onClick={() => void handleModerateVote(vote.id, 'approve')}
@@ -1055,7 +1138,7 @@ export function AdminPage() {
                             อนุมัติ
                           </button>
                         )}
-                        {vote.status !== 'rejected' && (
+                        {!processingVoteIds.has(vote.id) && vote.status !== 'rejected' && (
                           <button
                             type="button"
                             onClick={() => void handleModerateVote(vote.id, 'reject')}
@@ -1078,7 +1161,10 @@ export function AdminPage() {
       <section className="pixel-card p-4 space-y-3">
         <h2 className="text-base font-bold">4. จัดการรายชื่อวงดนตรี</h2>
 
-        <form onSubmit={handleCreateBand} className="grid grid-cols-1 sm:grid-cols-5 gap-2.5">
+        <form onSubmit={(e) => {
+          e.preventDefault();
+          void runPendingAction('create-band', () => handleCreateBand(e));
+        }} className="grid grid-cols-1 sm:grid-cols-5 gap-2.5">
           <input
             type="text"
             value={newBandName}
@@ -1115,9 +1201,10 @@ export function AdminPage() {
             />
             <button
               type="submit"
+              disabled={pendingActions.has('create-band')}
               className="pixel-btn flex-1 min-h-[44px] bg-[#FF8FAB] text-[#231942] font-bold text-xs"
             >
-              + เพิ่มวงใหม่
+              {pendingActions.has('create-band') ? 'กำลังเพิ่ม...' : '+ เพิ่มวงใหม่'}
             </button>
           </div>
         </form>
@@ -1159,10 +1246,11 @@ export function AdminPage() {
                     <div className="flex gap-2">
                       <button
                         type="button"
-                        onClick={() => void handleUpdateBand(editingBand)}
+                        onClick={() => void runPendingAction(`update-band-${editingBand.id}`, () => handleUpdateBand(editingBand))}
+                        disabled={pendingActions.has(`update-band-${editingBand.id}`)}
                         className="pixel-btn flex-1 min-h-[44px] bg-[#72EFDD] text-[#231942] font-bold text-xs"
                       >
-                        บันทึก
+                        {pendingActions.has(`update-band-${editingBand.id}`) ? 'กำลังบันทึก...' : 'บันทึก'}
                       </button>
                       <button
                         type="button"
@@ -1206,27 +1294,31 @@ export function AdminPage() {
                       <button
                         type="button"
                         onClick={() =>
-                          void handleUpdateBand({
+                          void runPendingAction(`toggle-band-${band.id}`, () => handleUpdateBand({
                             id: band.id,
                             is_active: !band.is_active,
-                          })
+                          }))
                         }
+                        disabled={pendingActions.has(`toggle-band-${band.id}`)}
                         className={`pixel-btn min-h-[40px] px-3 text-xs font-bold ${
                           band.is_active
                             ? 'bg-[#FFB7D5] text-[#231942]'
                             : 'bg-[#72EFDD] text-[#231942]'
                         }`}
                       >
-                        {band.is_active ? 'ซ่อนวงนี้' : 'เปิดใช้งาน'}
+                        {pendingActions.has(`toggle-band-${band.id}`)
+                          ? 'กำลังบันทึก...'
+                          : band.is_active ? 'ซ่อนวงนี้' : 'เปิดใช้งาน'}
                       </button>
                       {confirmDeleteBandId === band.id ? (
                         <>
                           <button
                             type="button"
-                            onClick={() => void handleDeleteBand(band.id)}
+                            onClick={() => void runPendingAction(`delete-band-${band.id}`, () => handleDeleteBand(band.id))}
+                            disabled={pendingActions.has(`delete-band-${band.id}`)}
                             className="pixel-btn min-h-[40px] px-3 bg-red-500 text-white text-xs font-bold"
                           >
-                            ยืนยันลบวง?
+                            {pendingActions.has(`delete-band-${band.id}`) ? 'กำลังลบ...' : 'ยืนยันลบวง?'}
                           </button>
                           <button
                             type="button"
@@ -1258,7 +1350,10 @@ export function AdminPage() {
       <section className="pixel-card p-4 space-y-4">
         <h2 className="text-base font-bold">5. จัดการกิจกรรม / ประวัติงานที่ผ่านมา</h2>
 
-        <form onSubmit={handleCreateEvent} className="flex flex-col sm:flex-row gap-2.5">
+        <form onSubmit={(e) => {
+          e.preventDefault();
+          void runPendingAction('create-event', () => handleCreateEvent(e));
+        }} className="flex flex-col sm:flex-row gap-2.5">
           <input
             type="text"
             value={newEventTitle}
@@ -1269,9 +1364,10 @@ export function AdminPage() {
           />
           <button
             type="submit"
+            disabled={pendingActions.has('create-event')}
             className="pixel-btn min-h-[44px] px-4 bg-[#72DDF7] text-[#1A0B2E] font-bold text-xs sm:text-sm shrink-0"
           >
-            + สร้างกิจกรรมใหม่ (เก็บงานเดิมเข้าคลัง)
+            {pendingActions.has('create-event') ? 'กำลังสร้างกิจกรรม...' : '+ สร้างกิจกรรมใหม่ (เก็บงานเดิมเข้าคลัง)'}
           </button>
         </form>
 
