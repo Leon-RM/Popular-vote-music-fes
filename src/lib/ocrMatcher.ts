@@ -31,7 +31,7 @@ export const DISTINCTIVE_KEYWORDS = [
 ] as const;
 
 export const MIN_RECIPIENT_KEYWORD_MATCHES = 3;
-export const MIN_RECIPIENT_MATCH_PCT = 100;
+export const MIN_RECIPIENT_MATCH_PCT = 90;
 
 const ALL_KEYWORDS: readonly string[] = [...THAI_KEYWORDS, ...ENGLISH_KEYWORDS];
 

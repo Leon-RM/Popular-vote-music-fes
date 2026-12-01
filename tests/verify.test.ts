@@ -231,6 +231,11 @@ test('ocrMatcher handles Thai/English keywords, tone-mark normalization, and tru
   assert.equal(computeRecipientMatchPct(engSlip), 100);
   assert.equal(parseOcrAmount(engSlip), 25);
 
+  const strongMatchWithoutRecipientLabel = 'SIRIROJ PANIT Student Council Suankularb 7573';
+  const strongMatchPct = computeRecipientMatchPct(strongMatchWithoutRecipientLabel);
+  assert.equal(strongMatchPct, 99);
+  assert.equal(isRecipientMatchConfirmed({ ocrMatchPct: strongMatchPct, ocrFailed: false }), true);
+
   const genericRecipient = 'โอนเงิน ไปยัง ธนบุรี 45.00 บาท';
   assert.equal(computeRecipientMatchPct(genericRecipient), 25);
   assert.equal(computeRecipientMatchPct('รายการอาหาร ศิริโรจน์ 45.00 บาท'), 25);
@@ -254,9 +259,9 @@ test('ocrMatcher handles Thai/English keywords, tone-mark normalization, and tru
 test('client submission gate requires a confirmed recipient match', () => {
   assert.equal(isRecipientMatchConfirmed(null), false);
   assert.equal(isRecipientMatchConfirmed({ ocrMatchPct: 89, ocrFailed: false }), false);
-  assert.equal(isRecipientMatchConfirmed({ ocrMatchPct: 99, ocrFailed: false }), false);
+  assert.equal(isRecipientMatchConfirmed({ ocrMatchPct: 90, ocrFailed: false }), true);
+  assert.equal(isRecipientMatchConfirmed({ ocrMatchPct: 99, ocrFailed: false }), true);
   assert.equal(isRecipientMatchConfirmed({ ocrMatchPct: 0, ocrFailed: true }), false);
-  assert.equal(isRecipientMatchConfirmed({ ocrMatchPct: 90, ocrFailed: false }), false);
   assert.equal(isRecipientMatchConfirmed({ ocrMatchPct: 100, ocrFailed: false }), true);
 });
 
@@ -269,12 +274,23 @@ test('decideVoteOutcome enforces verified, flagged, rejected, and strict recipie
       clientTransRef: 'REF123',
       expectedAmount: 50,
     }),
-    { outcome: 'rejected_no_match', reviewReason: 'partial_match' },
+    { outcome: 'verified', reviewReason: 'ocr_verified' },
   );
 
   assert.deepEqual(
     decideVoteOutcome({
       ocrMatchPct: 99,
+      ocrDetectedAmount: 50,
+      serverTransRef: 'REF123',
+      clientTransRef: 'REF123',
+      expectedAmount: 50,
+    }),
+    { outcome: 'verified', reviewReason: 'ocr_verified' },
+  );
+
+  assert.deepEqual(
+    decideVoteOutcome({
+      ocrMatchPct: 89,
       ocrDetectedAmount: 50,
       serverTransRef: 'REF123',
       clientTransRef: 'REF123',

@@ -140,15 +140,14 @@ export function VoteModal({ band, onClose, onVoteCompleted }: VoteModalProps) {
     }
   };
 
-  const currentOcrReason = (result: OcrSlipResult | null) => {
-    if (!result) return 'ocr_pending';
-    if (result.ocrFailed) return 'ocr_failed';
-    if (result.ocrRecipientMismatch) return 'no_match';
-    if (isRecipientMatchConfirmed(result)) {
-      if (result.ocrDetectedAmount === null) return 'amount_null';
-      return result.ocrDetectedAmount >= amountThb - 0.01 ? 'ocr_verified' : 'amount_low';
-    }
-    return 'partial_match';
+  const currentOcrStatus = (result: OcrSlipResult | null) => {
+    if (!result) return '';
+    if (result.ocrFailed) return 'อ่านข้อมูลสลิปไม่ได้ กรุณาใช้ภาพที่ชัดเจน';
+    if (result.ocrRecipientMismatch) return 'บัญชีปลายทางไม่ตรง กรุณาใช้สลิปที่ถูกต้อง';
+    if (!isRecipientMatchConfirmed(result)) return 'ตรวจสอบบัญชีปลายทางไม่ได้ กรุณาใช้สลิปที่ถูกต้อง';
+    if (result.ocrDetectedAmount === null) return 'อ่านยอดเงินไม่ได้ กรุณาตรวจสอบสลิป';
+    if (result.ocrDetectedAmount < amountThb - 0.01) return 'ยอดเงินไม่ครบ กรุณาตรวจสอบยอดก่อนส่ง';
+    return 'ตรวจสอบสลิปแล้ว';
   };
 
   const canSubmit =
@@ -180,7 +179,7 @@ export function VoteModal({ band, onClose, onVoteCompleted }: VoteModalProps) {
           ocrDetectedAmount: ocrResult?.ocrDetectedAmount ?? null,
           ocrFailed: ocrResult?.ocrFailed ?? false,
           ocrRecipientMismatch: ocrResult?.ocrRecipientMismatch ?? false,
-          ocrReason: currentOcrReason(ocrResult),
+          ocrReason: currentOcrStatus(ocrResult),
         }),
       });
       const data = (await res.json().catch(() => ({}))) as { status?: string; message?: string; error?: string };
@@ -370,7 +369,7 @@ export function VoteModal({ band, onClose, onVoteCompleted }: VoteModalProps) {
                           <p className="text-red-600 dark:text-red-300 font-bold">❌ {slipError}</p>
                         ) : decodedSlip?.isPromptPayPaymentQr ? (
                           <p className="text-amber-700 dark:text-amber-300 font-bold">
-                            ❌ นี่คือคิวอาร์รับเงิน ไม่ใช่สลิปการจ่ายเงิน ระบบไม่รับสลิปนี้
+                            ❌ ไม่ใช่สลิปโอนเงิน กรุณาอัปโหลดสลิปที่ถูกต้อง
                           </p>
                         ) : decodedSlip?.qrDecoded ? (
                           <p className="text-emerald-700 dark:text-emerald-300 font-bold">✅ อ่าน Mini-QR สำเร็จ</p>
@@ -385,13 +384,9 @@ export function VoteModal({ band, onClose, onVoteCompleted }: VoteModalProps) {
                             🔎 กำลังอ่านชื่อบัญชีและยอดเงิน (OCR)...
                           </p>
                         ) : ocrResult && !slipError ? (
-                          <p className="text-[11px] font-bold" style={{ color: isRecipientMatchConfirmed(ocrResult) ? 'var(--ink-muted)' : '#dc2626' }}>
-                            OCR: {currentOcrReason(ocrResult)} • บัญชีตรง {ocrResult.ocrMatchPct}%
-                            {ocrResult.ocrRecipientMismatch && ' • ชื่อบัญชีผู้รับไม่ตรง'}
+                          <p className="text-[11px] font-bold" style={{ color: isRecipientMatchConfirmed(ocrResult) ? '#15803d' : '#dc2626' }}>
+                            {currentOcrStatus(ocrResult)}
                             {ocrResult.ocrDetectedAmount !== null ? ` • ยอด ${ocrResult.ocrDetectedAmount.toLocaleString('th-TH')} ฿` : ''}
-                            {isRecipientMatchConfirmed(ocrResult)
-                              ? ' • ผ่านเกณฑ์ชื่อผู้รับ'
-                              : ' • ไม่ส่ง: ต้องตรง 100% (พบอย่างน้อย 3 คำสำคัญ)'}
                           </p>
                         ) : null}
                       </div>

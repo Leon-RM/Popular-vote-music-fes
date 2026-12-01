@@ -38,9 +38,9 @@ export interface VoteDecisionResult {
  * Decides the vote outcome from server-side inputs.
  *
  * Decision rules (in priority order):
- * 1. Unreadable OCR or recipient match below 100 → rejected_no_match ("no_match")
- * 2. Exact recipient match (100) with amount uncertainty → flagged for admin review
- * 3. Exact recipient match (100):
+ * 1. Unreadable OCR or recipient match below 90 → rejected_no_match ("no_match")
+ * 2. Strong recipient match (≥ 90) with amount uncertainty → flagged for admin review
+ * 3. Strong recipient match (≥ 90):
  *    a. ocrDetectedAmount ≥ expectedAmount − 0.01 → verified ("ocr_verified")
  *    b. otherwise → flagged for admin review
  *
@@ -66,7 +66,7 @@ export function decideVoteOutcome(input: VoteDecisionInput): VoteDecisionResult 
     // Missing a keyword alone is not proof of a mismatch; require recipient-field evidence.
     outcome = 'rejected_no_match';
     reviewReason = 'no_match';
-  } else if (ocrFailed || ocrMatchPct < 100) {
+  } else if (ocrFailed || ocrMatchPct < 90) {
     outcome = 'rejected_no_match';
     reviewReason = ocrFailed ? 'ocr_failed' : 'partial_match';
   } else if (ocrDetectedAmount === null) {
