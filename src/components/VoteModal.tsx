@@ -3,6 +3,7 @@ import type { BandItem } from '../types';
 import { ROSE_PRICE_THB, downloadCanvasAsPng, getConfiguredPromptPayId, renderPromptPayQrToCanvas } from '../lib/promptpay';
 import {
   decodeSlipImageFile,
+  isRecipientMatchConfirmed,
   runOcrOnSlip,
   type DecodedSlipResult,
   type OcrSlipResult,
@@ -143,7 +144,7 @@ export function VoteModal({ band, onClose, onVoteCompleted }: VoteModalProps) {
     if (!result) return 'ocr_pending';
     if (result.ocrFailed) return 'ocr_failed';
     if (result.ocrRecipientMismatch) return 'no_match';
-    if (result.ocrMatchPct >= 50) {
+    if (isRecipientMatchConfirmed(result)) {
       if (result.ocrDetectedAmount === null) return 'amount_null';
       return result.ocrDetectedAmount >= amountThb - 0.01 ? 'ocr_verified' : 'amount_low';
     }
@@ -159,7 +160,7 @@ export function VoteModal({ band, onClose, onVoteCompleted }: VoteModalProps) {
     !runningOcr &&
     !submitting &&
     !slipError &&
-    ocrResult !== null;
+    isRecipientMatchConfirmed(ocrResult);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -384,11 +385,13 @@ export function VoteModal({ band, onClose, onVoteCompleted }: VoteModalProps) {
                             🔎 กำลังอ่านชื่อบัญชีและยอดเงิน (OCR)...
                           </p>
                         ) : ocrResult && !slipError ? (
-                          <p className="text-[11px] font-bold" style={{ color: ocrResult.ocrRecipientMismatch ? '#dc2626' : 'var(--ink-muted)' }}>
+                          <p className="text-[11px] font-bold" style={{ color: isRecipientMatchConfirmed(ocrResult) ? 'var(--ink-muted)' : '#dc2626' }}>
                             OCR: {currentOcrReason(ocrResult)} • บัญชีตรง {ocrResult.ocrMatchPct}%
                             {ocrResult.ocrRecipientMismatch && ' • ชื่อบัญชีผู้รับไม่ตรง'}
                             {ocrResult.ocrDetectedAmount !== null ? ` • ยอด ${ocrResult.ocrDetectedAmount.toLocaleString('th-TH')} ฿` : ''}
-                            {!ocrResult.ocrRecipientMismatch && ' • ส่งตรวจสอบได้'}
+                            {isRecipientMatchConfirmed(ocrResult)
+                              ? ' • ผ่านเกณฑ์ชื่อผู้รับ'
+                              : ' • ไม่ส่ง: ต้องตรง 100% (พบอย่างน้อย 3 คำสำคัญ)'}
                           </p>
                         ) : null}
                       </div>

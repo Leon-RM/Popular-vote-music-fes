@@ -19,7 +19,7 @@ export const ENGLISH_KEYWORDS = [
   'thonburi',
 ] as const;
 
-/** Subset whose presence alone constitutes a "distinctive" match for auto-verify */
+/** Recipient-specific terms used to identify strong OCR evidence. */
 export const DISTINCTIVE_KEYWORDS = [
   'siriroj',
   'panit',
@@ -29,6 +29,9 @@ export const DISTINCTIVE_KEYWORDS = [
   'คณะกรรมการนักเรียน',
   'สวนกุหลาบ',
 ] as const;
+
+export const MIN_RECIPIENT_KEYWORD_MATCHES = 3;
+export const MIN_RECIPIENT_MATCH_PCT = 100;
 
 const ALL_KEYWORDS: readonly string[] = [...THAI_KEYWORDS, ...ENGLISH_KEYWORDS];
 
@@ -68,7 +71,8 @@ export function hasRecipientMismatchEvidence(ocrText: string): boolean {
 /**
  * Scores OCR text 0–100 against the recipient keyword set.
  * Normalizes against a 4-keyword target (since real slips are typically Thai-only or English-only).
- * Caps at 40 if no distinctive keyword is present so generic words alone never auto-verify.
+ * Returns 100 only when at least three recipient keywords appear with recipient-field
+ * context. All lower counts stay below 100 and cannot pass the submission gate.
  */
 export function computeRecipientMatchPct(ocrText: string): number {
   const text = normalizeOcrText(ocrText);
@@ -76,11 +80,14 @@ export function computeRecipientMatchPct(ocrText: string): number {
   const matched = ALL_KEYWORDS.filter((kw) => text.includes(normalizeOcrText(kw)));
   if (matched.length === 0) return 0;
 
-  const rawPct = Math.min(100, Math.max(0, Math.round((matched.length / 4) * 100)));
-  if (!hasDistinctiveKeyword(ocrText)) {
-    return Math.min(40, rawPct);
+  if (
+    hasRecipientMismatchEvidence(ocrText) &&
+    matched.length >= MIN_RECIPIENT_KEYWORD_MATCHES
+  ) {
+    return 100;
   }
-  return rawPct;
+
+  return Math.min(99, Math.max(0, Math.round((matched.length / 4) * 100)));
 }
 
 // Matches suffix ("50.00 บาท", "1,234.50 THB", "50 ฿") or prefix ("THB 50.00", "฿50.00", "จำนวนเงิน 50.00")

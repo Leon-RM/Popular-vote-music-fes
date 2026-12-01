@@ -223,13 +223,23 @@ test('verifyAdminPasscode checks x-admin-passcode against ADMIN_PASSCODE', () =>
 test('ocrMatcher handles Thai/English keywords, tone-mark normalization, and truncated names', () => {
   const thaiSlip = 'โอนเงินสำเร็จ ไปยัง คณะกรรมการนักเรียน สวนกุหลาบ... ศิริโรจน์ xxx-7573 จำนวนเงิน 50.00 บาท';
   assert.equal(hasDistinctiveKeyword(thaiSlip), true);
-  assert.ok(computeRecipientMatchPct(thaiSlip) >= 75);
+  assert.equal(computeRecipientMatchPct(thaiSlip), 100);
   assert.equal(parseOcrAmount(thaiSlip), 50);
 
   const engSlip = 'Transfer to MR. SIRIROJ PANIT / Student Council Suankularb 7573 THB 25.00';
   assert.equal(hasDistinctiveKeyword(engSlip), true);
-  assert.ok(computeRecipientMatchPct(engSlip) >= 75);
+  assert.equal(computeRecipientMatchPct(engSlip), 100);
   assert.equal(parseOcrAmount(engSlip), 25);
+
+  const genericRecipient = 'โอนเงิน ไปยัง ธนบุรี 45.00 บาท';
+  assert.equal(computeRecipientMatchPct(genericRecipient), 25);
+  assert.equal(computeRecipientMatchPct('รายการอาหาร ศิริโรจน์ 45.00 บาท'), 25);
+  assert.equal(computeRecipientMatchPct('โอนเงิน ไปยัง ศิริโรจน์ xxx-7573'), 50);
+  assert.equal(
+    computeRecipientMatchPct('โอนเงิน ไปยัง ศิริโรจน์ xxx-7573 คณะกรรมการนักเรียน'),
+    100,
+  );
+  assert.equal(computeRecipientMatchPct('ศิริโรจน์ xxx-7573 คณะกรรมการนักเรียน'), 75);
 
   const feeFirstSlip = 'ค่าธรรมเนียม 0.00 บาท ยอดโอน 100.00 บาท';
   assert.equal(parseOcrAmount(feeFirstSlip), 100);
@@ -243,17 +253,40 @@ test('ocrMatcher handles Thai/English keywords, tone-mark normalization, and tru
 
 test('client submission gate requires a confirmed recipient match', () => {
   assert.equal(isRecipientMatchConfirmed(null), false);
-  assert.equal(isRecipientMatchConfirmed({ ocrMatchPct: 49, ocrFailed: false }), false);
+  assert.equal(isRecipientMatchConfirmed({ ocrMatchPct: 89, ocrFailed: false }), false);
+  assert.equal(isRecipientMatchConfirmed({ ocrMatchPct: 99, ocrFailed: false }), false);
   assert.equal(isRecipientMatchConfirmed({ ocrMatchPct: 0, ocrFailed: true }), false);
-  assert.equal(isRecipientMatchConfirmed({ ocrMatchPct: 50, ocrFailed: false }), true);
+  assert.equal(isRecipientMatchConfirmed({ ocrMatchPct: 90, ocrFailed: false }), false);
   assert.equal(isRecipientMatchConfirmed({ ocrMatchPct: 100, ocrFailed: false }), true);
 });
 
 test('decideVoteOutcome enforces verified, flagged, rejected, and strict recipient rules', () => {
+  assert.deepEqual(
+    decideVoteOutcome({
+      ocrMatchPct: 90,
+      ocrDetectedAmount: 50,
+      serverTransRef: 'REF123',
+      clientTransRef: 'REF123',
+      expectedAmount: 50,
+    }),
+    { outcome: 'rejected_no_match', reviewReason: 'partial_match' },
+  );
+
+  assert.deepEqual(
+    decideVoteOutcome({
+      ocrMatchPct: 99,
+      ocrDetectedAmount: 50,
+      serverTransRef: 'REF123',
+      clientTransRef: 'REF123',
+      expectedAmount: 50,
+    }),
+    { outcome: 'rejected_no_match', reviewReason: 'partial_match' },
+  );
+
   // Verified
   assert.deepEqual(
     decideVoteOutcome({
-      ocrMatchPct: 75,
+      ocrMatchPct: 100,
       ocrDetectedAmount: 50,
       serverTransRef: 'REF123',
       clientTransRef: 'REF123',
@@ -275,10 +308,10 @@ test('decideVoteOutcome enforces verified, flagged, rejected, and strict recipie
     { outcome: 'rejected_no_match', reviewReason: 'no_match' },
   );
 
-  // Lower amount -> review queue, not a hard rejection
+  // A low amount is reviewable only after a strong recipient match.
   assert.deepEqual(
     decideVoteOutcome({
-      ocrMatchPct: 75,
+      ocrMatchPct: 100,
       ocrDetectedAmount: 20,
       serverTransRef: 'REF123',
       clientTransRef: 'REF123',
@@ -287,7 +320,7 @@ test('decideVoteOutcome enforces verified, flagged, rejected, and strict recipie
     { outcome: 'flagged', reviewReason: 'amount_low' },
   );
 
-  // OCR failure is uncertain and must reach the review queue.
+  // OCR failure cannot be sent to the review queue.
   assert.deepEqual(
     decideVoteOutcome({
       ocrMatchPct: 0,
@@ -297,10 +330,10 @@ test('decideVoteOutcome enforces verified, flagged, rejected, and strict recipie
       clientTransRef: 'REF123',
       expectedAmount: 50,
     }),
-    { outcome: 'flagged', reviewReason: 'ocr_failed' },
+    { outcome: 'rejected_no_match', reviewReason: 'ocr_failed' },
   );
 
-  // A partial match is uncertain and must reach the review queue.
+  // A 25% partial match is rejected instead of entering the review queue.
   assert.deepEqual(
     decideVoteOutcome({
       ocrMatchPct: 25,
@@ -309,10 +342,10 @@ test('decideVoteOutcome enforces verified, flagged, rejected, and strict recipie
       clientTransRef: 'REF123',
       expectedAmount: 50,
     }),
-    { outcome: 'flagged', reviewReason: 'partial_match' },
+    { outcome: 'rejected_no_match', reviewReason: 'partial_match' },
   );
 
-  // No match without a recognized recipient field is not proof of a mismatch.
+  // No recipient match is rejected even without explicit mismatch evidence.
   assert.deepEqual(
     decideVoteOutcome({
       ocrMatchPct: 0,
@@ -321,13 +354,13 @@ test('decideVoteOutcome enforces verified, flagged, rejected, and strict recipie
       clientTransRef: 'REF123',
       expectedAmount: 50,
     }),
-    { outcome: 'flagged', reviewReason: 'partial_match' },
+    { outcome: 'rejected_no_match', reviewReason: 'partial_match' },
   );
 
   // Confirmed recipient with unreadable amount -> still flagged for amount review
   assert.deepEqual(
     decideVoteOutcome({
-      ocrMatchPct: 75,
+      ocrMatchPct: 100,
       ocrDetectedAmount: null,
       serverTransRef: 'REF123',
       clientTransRef: 'REF123',

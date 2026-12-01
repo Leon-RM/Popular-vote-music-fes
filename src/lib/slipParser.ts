@@ -1,8 +1,8 @@
 import type { OcrReason } from '../types';
 import {
   computeRecipientMatchPct,
-  hasDistinctiveKeyword,
   hasRecipientMismatchEvidence,
+  MIN_RECIPIENT_MATCH_PCT,
   parseOcrAmount,
 } from './ocrMatcher.ts';
 
@@ -14,11 +14,11 @@ export interface OcrSlipResult {
   ocrRecipientMismatch: boolean;
 }
 
-/** A recipient is confirmed for automatic verification only when OCR reaches this threshold. */
+/** A recipient is confirmed only when OCR reaches the high-confidence threshold. */
 export function isRecipientMatchConfirmed(
   result: Pick<OcrSlipResult, 'ocrMatchPct' | 'ocrFailed'> | null,
 ): boolean {
-  return result !== null && !result.ocrFailed && result.ocrMatchPct >= 50;
+  return result !== null && !result.ocrFailed && result.ocrMatchPct >= MIN_RECIPIENT_MATCH_PCT;
 }
 
 export interface DecodedSlipResult {
@@ -335,7 +335,7 @@ export async function runOcrOnSlip(
     let ocrReason: OcrReason;
     if (ocrRecipientMismatch) {
       ocrReason = 'no_match';
-    } else if (ocrMatchPct >= 50 && hasDistinctiveKeyword(text)) {
+    } else if (ocrMatchPct >= MIN_RECIPIENT_MATCH_PCT) {
       if (ocrDetectedAmount === null) {
         ocrReason = 'amount_null';
       } else if (ocrDetectedAmount < expectedAmountThb - 0.01) {
