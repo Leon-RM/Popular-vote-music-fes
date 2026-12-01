@@ -8,11 +8,13 @@ import { decideVoteOutcome } from '../api/_lib/voteDecision.ts';
 import {
   AUTO_APPROVE_MATCH_PCT,
   computeRecipientMatchPct,
+  extractRecipientName,
   extractSlipProvider,
   extractSlipReference,
   extractSlipTimestamp,
   hasDistinctiveKeyword,
   hasRecipientMismatchEvidence,
+  matchesExpectedRecipientName,
   parseOcrAmount,
   REVIEWABLE_MATCH_PCT,
 } from '../src/lib/ocrMatcher.ts';
@@ -240,11 +242,37 @@ test('ocrMatcher handles Thai/English keywords, tone-mark normalization, and tru
   assert.equal(hasDistinctiveKeyword(engSlip), true);
   assert.equal(computeRecipientMatchPct(engSlip), 100);
   assert.equal(parseOcrAmount(engSlip), 25);
+  assert.match(extractRecipientName(engSlip) ?? '', /SIRIROJ PANIT/i);
+  assert.equal(matchesExpectedRecipientName(extractRecipientName(engSlip)), true);
+
+  const multilineRecipient = 'ชื่อบัญชีผู้รับ\nคณะกรรมการนักเรียน สวนกุหลาบ\nยอดโอน 50.00 บาท';
+  assert.equal(extractRecipientName(multilineRecipient), 'คณะกรรมการนักเรียน สวนกุหลาบ');
+  assert.equal(matchesExpectedRecipientName(extractRecipientName(multilineRecipient)), true);
+  assert.equal(
+    matchesExpectedRecipientName(extractRecipientName('ผู้รับ: ร้านอาหารตามสั่ง\nยอดโอน 45.00 บาท')),
+    false,
+  );
+  assert.equal(extractRecipientName('จำนวนเงิน 50.00 บาท'), null);
 
   const strongMatchWithoutRecipientLabel = 'SIRIROJ PANIT Student Council Suankularb 7573';
   const strongMatchPct = computeRecipientMatchPct(strongMatchWithoutRecipientLabel);
   assert.equal(strongMatchPct, 99);
-  assert.equal(isRecipientMatchAutoApprovable({ ocrMatchPct: strongMatchPct, ocrFailed: false }), true);
+  assert.equal(
+    isRecipientMatchAutoApprovable({
+      ocrMatchPct: strongMatchPct,
+      ocrFailed: false,
+      ocrReceiverName: 'SIRIROJ PANIT',
+    }),
+    true,
+  );
+  assert.equal(
+    isRecipientMatchAutoApprovable({
+      ocrMatchPct: strongMatchPct,
+      ocrFailed: false,
+      ocrReceiverName: null,
+    }),
+    false,
+  );
 
   const genericRecipient = 'โอนเงิน ไปยัง ธนบุรี 45.00 บาท';
   assert.equal(computeRecipientMatchPct(genericRecipient), 25);
@@ -296,8 +324,22 @@ test('client uses continuous 51–69 review and 70–100 auto-approval threshold
   assert.equal(isRecipientMatchReviewable({ ocrMatchPct: 69, ocrFailed: false }), true);
   assert.equal(isRecipientMatchReviewable({ ocrMatchPct: 70, ocrFailed: false }), true);
   assert.equal(isRecipientMatchReviewable({ ocrMatchPct: 0, ocrFailed: true }), false);
-  assert.equal(isRecipientMatchAutoApprovable({ ocrMatchPct: 69, ocrFailed: false }), false);
-  assert.equal(isRecipientMatchAutoApprovable({ ocrMatchPct: 70, ocrFailed: false }), true);
+  assert.equal(
+    isRecipientMatchAutoApprovable({
+      ocrMatchPct: 69,
+      ocrFailed: false,
+      ocrReceiverName: 'ศิริโรจน์',
+    }),
+    false,
+  );
+  assert.equal(
+    isRecipientMatchAutoApprovable({
+      ocrMatchPct: 70,
+      ocrFailed: false,
+      ocrReceiverName: 'ศิริโรจน์',
+    }),
+    true,
+  );
 });
 
 test('decideVoteOutcome routes score boundaries and blocks all amount mismatches from auto-approval', () => {
@@ -305,6 +347,7 @@ test('decideVoteOutcome routes score boundaries and blocks all amount mismatches
     decideVoteOutcome({
       ocrMatchPct: 70,
       ocrDetectedAmount: 50,
+      ocrReceiverName: 'ศิริโรจน์',
       serverTransRef: 'REF123',
       clientTransRef: 'REF123',
       expectedAmount: 50,
@@ -316,6 +359,7 @@ test('decideVoteOutcome routes score boundaries and blocks all amount mismatches
     decideVoteOutcome({
       ocrMatchPct: 75,
       ocrDetectedAmount: 50,
+      ocrReceiverName: 'ศิริโรจน์',
       serverTransRef: 'REF123',
       clientTransRef: 'REF123',
       expectedAmount: 50,
@@ -361,6 +405,7 @@ test('decideVoteOutcome routes score boundaries and blocks all amount mismatches
     decideVoteOutcome({
       ocrMatchPct: 100,
       ocrDetectedAmount: 50,
+      ocrReceiverName: 'ศิริโรจน์',
       serverTransRef: 'REF123',
       clientTransRef: 'REF123',
       expectedAmount: 50,
@@ -386,6 +431,7 @@ test('decideVoteOutcome routes score boundaries and blocks all amount mismatches
     decideVoteOutcome({
       ocrMatchPct: 100,
       ocrDetectedAmount: 20,
+      ocrReceiverName: 'ศิริโรจน์',
       serverTransRef: 'REF123',
       clientTransRef: 'REF123',
       expectedAmount: 50,
@@ -397,6 +443,7 @@ test('decideVoteOutcome routes score boundaries and blocks all amount mismatches
     decideVoteOutcome({
       ocrMatchPct: 75,
       ocrDetectedAmount: 49.99,
+      ocrReceiverName: 'ศิริโรจน์',
       serverTransRef: 'REF123',
       clientTransRef: 'REF123',
       expectedAmount: 50,
@@ -408,6 +455,7 @@ test('decideVoteOutcome routes score boundaries and blocks all amount mismatches
     decideVoteOutcome({
       ocrMatchPct: 75,
       ocrDetectedAmount: 50.01,
+      ocrReceiverName: 'ศิริโรจน์',
       serverTransRef: 'REF123',
       clientTransRef: 'REF123',
       expectedAmount: 50,
@@ -419,6 +467,7 @@ test('decideVoteOutcome routes score boundaries and blocks all amount mismatches
     decideVoteOutcome({
       ocrMatchPct: 75,
       ocrDetectedAmount: 60,
+      ocrReceiverName: 'ศิริโรจน์',
       serverTransRef: 'REF123',
       clientTransRef: 'REF123',
       expectedAmount: 50,
@@ -430,6 +479,7 @@ test('decideVoteOutcome routes score boundaries and blocks all amount mismatches
     decideVoteOutcome({
       ocrMatchPct: 75,
       ocrDetectedAmount: 50,
+      ocrReceiverName: 'ศิริโรจน์',
       amountSourceMismatch: true,
       serverTransRef: 'REF123',
       clientTransRef: 'REF123',
@@ -442,6 +492,7 @@ test('decideVoteOutcome routes score boundaries and blocks all amount mismatches
     decideVoteOutcome({
       ocrMatchPct: 75,
       ocrDetectedAmount: 50,
+      ocrReceiverName: 'ศิริโรจน์',
       serverTransRef: 'REF456',
       clientTransRef: 'REF123',
       expectedAmount: 50,
@@ -491,10 +542,34 @@ test('decideVoteOutcome routes score boundaries and blocks all amount mismatches
     decideVoteOutcome({
       ocrMatchPct: 100,
       ocrDetectedAmount: null,
+      ocrReceiverName: 'ศิริโรจน์',
       serverTransRef: 'REF123',
       clientTransRef: 'REF123',
       expectedAmount: 50,
     }),
     { outcome: 'flagged', reviewReason: 'amount_null' },
+  );
+
+  assert.deepEqual(
+    decideVoteOutcome({
+      ocrMatchPct: 100,
+      ocrDetectedAmount: 50,
+      ocrReceiverName: 'ร้านอาหารตามสั่ง',
+      serverTransRef: 'REF123',
+      clientTransRef: 'REF123',
+      expectedAmount: 50,
+    }),
+    { outcome: 'flagged', reviewReason: 'recipient_mismatch' },
+  );
+
+  assert.deepEqual(
+    decideVoteOutcome({
+      ocrMatchPct: 100,
+      ocrDetectedAmount: 50,
+      serverTransRef: 'REF123',
+      clientTransRef: 'REF123',
+      expectedAmount: 50,
+    }),
+    { outcome: 'flagged', reviewReason: 'recipient_unconfirmed' },
   );
 });

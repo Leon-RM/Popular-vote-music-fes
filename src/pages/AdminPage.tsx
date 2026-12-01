@@ -24,6 +24,10 @@ function getThaiReasonLabel(vote: VoteRecord): string {
       return 'ชื่อตรงบางส่วน';
     case 'no_match':
       return 'ไม่พบชื่อบัญชี';
+    case 'recipient_mismatch':
+      return 'บัญชีปลายทางไม่ตรง';
+    case 'recipient_unconfirmed':
+      return 'อ่านบัญชีปลายทางไม่ชัด';
     case 'amount_low':
       return 'ยอดเงินไม่ตรง';
     case 'amount_mismatch':
@@ -65,21 +69,30 @@ function getReviewDiagnosticLabel(vote: VoteRecord): string {
       })
       .filter((entry): entry is readonly [string, string] => entry !== null),
   );
-  const readAmount = fields.get('read');
-  const ocrAmount = fields.get('ocr_amount');
-  const qrAmount = fields.get('qr_amount');
-  const clientRef = fields.get('client_ref');
-  const qrRef = fields.get('qr_ref');
-  const ocrRef = fields.get('ocr_ref');
-  const provider = fields.get('provider');
-  const qrProvider = fields.get('qr_provider');
-  const timestamp = fields.get('time');
+  const readAmount = fields.get('ra') ?? fields.get('read');
+  const ocrAmount = fields.get('oa') ?? fields.get('ocr_amount');
+  const qrAmount = fields.get('qa') ?? fields.get('qr_amount');
+  const expectedReceiver = fields.get('en');
+  const readReceiver = fields.get('rn');
+  const clientRef = fields.get('cl') ?? fields.get('client_ref');
+  const qrRef = fields.get('qr') ?? fields.get('qr_ref');
+  const ocrRef = fields.get('or') ?? fields.get('ocr_ref');
+  const provider = fields.get('p') ?? fields.get('provider');
+  const qrProvider = fields.get('qp') ?? fields.get('qr_provider');
+  const timestamp = fields.get('t') ?? fields.get('time');
   const details: string[] = [];
 
   if (readAmount && readAmount !== '?') {
     details.push(`คาดหวัง ${vote.amount_thb} ฿ / อ่านได้ ${readAmount} ฿`);
   } else {
     details.push(`คาดหวัง ${vote.amount_thb} ฿ / อ่านยอดไม่ได้`);
+  }
+  if (expectedReceiver) {
+    details.push(
+      readReceiver && readReceiver !== '?'
+        ? `บัญชีคาดหวัง ${expectedReceiver} / อ่านได้ ${readReceiver}`
+        : `บัญชีคาดหวัง ${expectedReceiver} / อ่านไม่ชัด`,
+    );
   }
   if (
     ocrAmount && ocrAmount !== '?' &&

@@ -69,6 +69,42 @@ export function hasRecipientMismatchEvidence(ocrText: string): boolean {
   return /ผู้รับ|ไปยัง|โอนให้|ชื่อบัญชีปลายทาง|\b(?:to|recipient|beneficiary)\b/i.test(ocrText);
 }
 
+const RECIPIENT_FIELD_PATTERNS = [
+  /(?:ชื่อบัญชีปลายทาง|ชื่อบัญชีผู้รับ|ชื่อผู้รับ|บัญชีปลายทาง|บัญชีผู้รับ|ผู้รับ|โอนให้|ไปยัง)\s*[:：-]?\s*(.*)/i,
+  /(?:beneficiary|recipient|account name|transfer\s+to|\bto\b)\s*[:：-]?\s*(.*)/i,
+];
+
+export function extractRecipientName(ocrText: string): string | null {
+  const lines = ocrText.split(/\r?\n/);
+  for (let index = 0; index < lines.length; index += 1) {
+    for (const pattern of RECIPIENT_FIELD_PATTERNS) {
+      const match = lines[index].match(pattern);
+      if (!match) continue;
+
+      let candidate = match[1].trim();
+      if (!candidate && lines[index + 1]) candidate = lines[index + 1].trim();
+      candidate = candidate
+        .split(/(?:จำนวนเงิน|ยอดเงิน|ยอดโอน|reference|transaction id|date|time|ค่าธรรมเนียม)/i)[0]
+        .split(/[|•]/)[0]
+        .replace(/^[\s:：-]+|[\s,;:：-]+$/g, '')
+        .trim();
+      if (candidate.length >= 2) return candidate.slice(0, 64);
+    }
+  }
+  return null;
+}
+
+export function matchesExpectedRecipientName(receiverName: string | null): boolean {
+  if (!receiverName) return false;
+  const text = normalizeOcrText(receiverName);
+  const personalOrAccountSignals = ['ศิริโรจน์', 'siriroj', 'panit', '7573'];
+  if (personalOrAccountSignals.some((keyword) => text.includes(normalizeOcrText(keyword)))) {
+    return true;
+  }
+  const organizationSignals = ['คณะกรรมการนักเรียน', 'student council', 'สวนกุหลาบ', 'suankularb'];
+  return organizationSignals.filter((keyword) => text.includes(normalizeOcrText(keyword))).length >= 2;
+}
+
 /**
  * Scores OCR text 0–100 against the recipient keyword set.
  * Normalizes against a 4-keyword target (since real slips are typically Thai-only or English-only).
@@ -189,17 +225,23 @@ export interface ParsedSlipOcrFields {
   reference: string | null;
   timestamp: string | null;
   provider: string | null;
+  receiverName: string | null;
+  receiverNameMatched: boolean;
   recipientMismatch: boolean;
 }
 
 export function parseSlipOcrFields(ocrText: string): ParsedSlipOcrFields {
   const matchPct = computeRecipientMatchPct(ocrText);
+  const receiverName = extractRecipientName(ocrText);
+  const receiverNameMatched = matchesExpectedRecipientName(receiverName);
   return {
     matchPct,
     amount: parseOcrAmount(ocrText),
     reference: extractSlipReference(ocrText),
     timestamp: extractSlipTimestamp(ocrText),
     provider: extractSlipProvider(ocrText),
-    recipientMismatch: matchPct <= 50 && hasRecipientMismatchEvidence(ocrText),
+    receiverName,
+    receiverNameMatched,
+    recipientMismatch: receiverName !== null && !receiverNameMatched,
   };
 }

@@ -150,6 +150,11 @@ export function VoteModal({ band, onClose, onVoteCompleted }: VoteModalProps) {
         : 'ตรวจสอบชื่อบัญชีไม่ได้ กรุณาใช้สลิปที่ชัดเจน';
     }
     if (result.ocrMatchPct < AUTO_APPROVE_MATCH_PCT) return 'ต้องตรวจสอบเพิ่มเติม ระบบจะส่งให้เจ้าหน้าที่ตรวจสอบ';
+    if (!result.ocrReceiverNameMatched) {
+      return result.ocrReceiverName
+        ? 'บัญชีปลายทางไม่ตรง ระบบจะส่งให้เจ้าหน้าที่ตรวจสอบ'
+        : 'อ่านบัญชีปลายทางไม่ชัด ระบบจะส่งให้เจ้าหน้าที่ตรวจสอบ';
+    }
     const readAmount = result.ocrDetectedAmount ?? decodedSlip?.decodedAmount ?? null;
     if (readAmount === null) return 'อ่านยอดเงินไม่ได้ ระบบจะส่งให้เจ้าหน้าที่ตรวจสอบ';
     if (
@@ -198,6 +203,7 @@ export function VoteModal({ band, onClose, onVoteCompleted }: VoteModalProps) {
           ocrDetectedAmount: ocrResult?.ocrDetectedAmount ?? null,
           ocrFailed: ocrResult?.ocrFailed ?? false,
           ocrRecipientMismatch: ocrResult?.ocrRecipientMismatch ?? false,
+          ocrReceiverName: ocrResult?.ocrReceiverName ?? '',
           ocrReference: ocrResult?.ocrReference ?? '',
           ocrTimestamp: ocrResult?.ocrTimestamp || decodedSlip?.timestamp || '',
           ocrProvider: ocrResult?.ocrProvider ?? '',

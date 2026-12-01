@@ -7,7 +7,11 @@ import {
   type EventSettingsRow,
 } from './_lib/eventStatus.js';
 import { parseThaiSlipPayload } from './_lib/slipVerify.js';
-import { decideVoteOutcome } from './_lib/voteDecision.js';
+import {
+  decideVoteOutcome,
+  EXPECTED_RECEIVER_DIAGNOSTIC,
+  receiverNameMatchesExpected,
+} from './_lib/voteDecision.js';
 
 const ROSE_PRICE_THB = 5;
 
@@ -21,6 +25,7 @@ interface VoteRequestBody {
   ocrDetectedAmount?: unknown;
   ocrFailed?: unknown;
   ocrRecipientMismatch?: unknown;
+  ocrReceiverName?: unknown;
   ocrReference?: unknown;
   ocrTimestamp?: unknown;
   ocrProvider?: unknown;
@@ -41,23 +46,28 @@ function formatReviewDiagnostics(input: {
   amountSource: string;
   clientTransRef: string;
   serverTransRef: string;
+  receiverName: string;
+  receiverNameMatched: boolean;
   ocrReference: string;
   provider: string;
   qrProvider: string;
   timestamp: string;
 }): string {
   const fields = [
-    `expected=${input.expectedAmount.toFixed(2)}`,
-    `read=${input.readAmount === null ? '?' : input.readAmount.toFixed(2)}`,
-    `ocr_amount=${input.ocrAmount === null ? '?' : input.ocrAmount.toFixed(2)}`,
-    `qr_amount=${input.qrAmount === null ? '?' : input.qrAmount.toFixed(2)}`,
-    `source=${input.amountSource}`,
-    `client_ref=${compactDiagnostic(input.clientTransRef, 28) || '?'}`,
-    `qr_ref=${compactDiagnostic(input.serverTransRef, 28) || '?'}`,
-    `ocr_ref=${compactDiagnostic(input.ocrReference, 28) || '?'}`,
-    `provider=${compactDiagnostic(input.provider, 20) || '?'}`,
-    `qr_provider=${compactDiagnostic(input.qrProvider, 20) || '?'}`,
-    `time=${compactDiagnostic(input.timestamp, 24) || '?'}`,
+    `ea=${input.expectedAmount.toFixed(2)}`,
+    `ra=${input.readAmount === null ? '?' : input.readAmount.toFixed(2)}`,
+    `oa=${input.ocrAmount === null ? '?' : input.ocrAmount.toFixed(2)}`,
+    `qa=${input.qrAmount === null ? '?' : input.qrAmount.toFixed(2)}`,
+    `s=${input.amountSource}`,
+    `en=${EXPECTED_RECEIVER_DIAGNOSTIC}`,
+    `rn=${compactDiagnostic(input.receiverName, 48) || '?'}`,
+    `nm=${input.receiverNameMatched ? '1' : '0'}`,
+    `cl=${compactDiagnostic(input.clientTransRef, 18) || '?'}`,
+    `qr=${compactDiagnostic(input.serverTransRef, 18) || '?'}`,
+    `or=${compactDiagnostic(input.ocrReference, 18) || '?'}`,
+    `p=${compactDiagnostic(input.provider, 14) || '?'}`,
+    `qp=${compactDiagnostic(input.qrProvider, 14) || '?'}`,
+    `t=${compactDiagnostic(input.timestamp, 20) || '?'}`,
   ];
   return `${input.reason}|${fields.join('|')}`.slice(0, 320);
 }
@@ -89,6 +99,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         : null;
     const ocrFailed = body.ocrFailed === true;
     const ocrRecipientMismatch = body.ocrRecipientMismatch === true;
+    const ocrReceiverName = compactDiagnostic(body.ocrReceiverName, 64);
     const ocrReference = compactDiagnostic(body.ocrReference, 40);
     const ocrTimestamp = compactDiagnostic(body.ocrTimestamp, 24);
     const ocrProvider = compactDiagnostic(body.ocrProvider, 20);
@@ -204,6 +215,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       amountSourceMismatch,
       ocrFailed,
       ocrRecipientMismatch,
+      ocrReceiverName,
       serverTransRef,
       clientTransRef,
       expectedAmount,
@@ -218,6 +230,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           amountSource,
           clientTransRef,
           serverTransRef,
+          receiverName: ocrReceiverName,
+          receiverNameMatched: receiverNameMatchesExpected(ocrReceiverName),
           ocrReference,
           provider,
           qrProvider: parsed.provider ?? parsed.bankCode ?? '',

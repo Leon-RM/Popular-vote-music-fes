@@ -1,6 +1,7 @@
 import type { OcrReason } from '../types';
 import {
   AUTO_APPROVE_MATCH_PCT,
+  matchesExpectedRecipientName,
   extractSlipTimestamp,
   parseSlipOcrFields,
   REVIEWABLE_MATCH_PCT,
@@ -12,6 +13,8 @@ export interface OcrSlipResult {
   ocrReason: OcrReason;
   ocrFailed: boolean;
   ocrRecipientMismatch: boolean;
+  ocrReceiverName: string | null;
+  ocrReceiverNameMatched: boolean;
   ocrReference: string | null;
   ocrTimestamp: string | null;
   ocrProvider: string | null;
@@ -24,9 +27,12 @@ export function isRecipientMatchReviewable(
 }
 
 export function isRecipientMatchAutoApprovable(
-  result: Pick<OcrSlipResult, 'ocrMatchPct' | 'ocrFailed'> | null,
+  result: Pick<OcrSlipResult, 'ocrMatchPct' | 'ocrFailed' | 'ocrReceiverName'> | null,
 ): boolean {
-  return result !== null && !result.ocrFailed && result.ocrMatchPct >= AUTO_APPROVE_MATCH_PCT;
+  return result !== null &&
+    !result.ocrFailed &&
+    result.ocrMatchPct >= AUTO_APPROVE_MATCH_PCT &&
+    matchesExpectedRecipientName(result.ocrReceiverName);
 }
 
 export interface DecodedSlipResult {
@@ -335,6 +341,8 @@ export async function runOcrOnSlip(
         ocrReason: 'ocr_failed',
         ocrFailed: true,
         ocrRecipientMismatch: false,
+        ocrReceiverName: null,
+        ocrReceiverNameMatched: false,
         ocrReference: null,
         ocrTimestamp: null,
         ocrProvider: null,
@@ -342,7 +350,13 @@ export async function runOcrOnSlip(
     }
 
     const fields = parseSlipOcrFields(text);
-    const { matchPct: ocrMatchPct, amount: ocrDetectedAmount, recipientMismatch: ocrRecipientMismatch } = fields;
+    const {
+      matchPct: ocrMatchPct,
+      amount: ocrDetectedAmount,
+      recipientMismatch: ocrRecipientMismatch,
+      receiverName: ocrReceiverName,
+      receiverNameMatched: ocrReceiverNameMatched,
+    } = fields;
 
     let ocrReason: OcrReason;
     if (ocrRecipientMismatch) {
@@ -367,6 +381,8 @@ export async function runOcrOnSlip(
       ocrReason,
       ocrFailed: false,
       ocrRecipientMismatch,
+      ocrReceiverName,
+      ocrReceiverNameMatched,
       ocrReference: fields.reference,
       ocrTimestamp: fields.timestamp,
       ocrProvider: fields.provider,
@@ -378,6 +394,8 @@ export async function runOcrOnSlip(
       ocrReason: 'ocr_failed',
       ocrFailed: true,
       ocrRecipientMismatch: false,
+      ocrReceiverName: null,
+      ocrReceiverNameMatched: false,
       ocrReference: null,
       ocrTimestamp: null,
       ocrProvider: null,
